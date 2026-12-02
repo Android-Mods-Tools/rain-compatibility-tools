@@ -17,10 +17,10 @@ android {
     buildToolsVersion = "37.0.0"
     defaultConfig {
         applicationId = "dev.ryuya.raincompat"
-        minSdk = 37
+        minSdk = 36
         targetSdk = 37
-        versionCode = 4
-        versionName = "0.1.3"
+        versionCode = 5
+        versionName = "0.1.4"
     }
     buildFeatures { buildConfig = true }
     signingConfigs {

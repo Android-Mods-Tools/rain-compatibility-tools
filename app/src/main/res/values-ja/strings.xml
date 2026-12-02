@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
   <string name="app_name">Rain Compatibility Tools</string>
-  <string name="description">Android 17でのRain起動時のリソース生成失敗を補修します。</string>
+  <string name="description">Android 16・17でのRain起動時のリソース生成失敗を補修します。</string>
   <string name="title">Rainの起動を補修</string>
   <string name="summary">Rainの画面を開くとき、Androidがリソースを生成できなかった場合に一度だけ再試行します。正常な起動は変更しません。</string>
   <string name="enable">画面リソースの生成失敗を補修する</string>
@@ -16,7 +16,7 @@
   <string name="status_retry_failed">一度再試行しても生成できませんでした</string>
   <string name="counts">補修成功: %1$d回 ・ 未復旧: %2$d回</string>
   <string name="last_updated">更新: %1$s</string>
-  <string name="limitations">Rain 344.13（344013）・Android 17向けです。過去に記録されたLSPatchのネイティブクラッシュは別の問題で、この処理では直せません。メッセージやアカウント情報は収集しません。</string>
+  <string name="limitations">Android 16・17と対応するRain 344.13（344013）のビルドが必要です。補修対象は起動時のリソースです。メッセージやアカウント情報は収集しません。</string>
   <string name="licenses">オープンソースライセンス</string>
   <string name="close">閉じる</string>
   <string name="version">バージョン %1$s</string>

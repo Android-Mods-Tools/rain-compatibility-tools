@@ -16,15 +16,16 @@ internal class CacheInstaller(private val context: Context) {
     private val settings = context.getSharedPreferences("settings", 0)
 
     fun apply(enabled: Boolean) {
-        check(Build.VERSION.SDK_INT == 37 && android.os.Process.myUid() < 100000) {
-            "Supported only on Android 17 in the main profile"
+        check(Build.VERSION.SDK_INT in 36..37 && android.os.Process.myUid() < 100000) {
+            "Android 16 or 17 in the main profile required"
         }
         val info = context.packageManager.getPackageInfo(TARGET, 0)
         check(info.longVersionCode == 344013L) {
             "Unsupported Rain version"
         }
         val source = File(requireNotNull(info.applicationInfo).sourceDir)
-        check(sha256(source) == BASE_SHA) { "Rain APK differs from the supported build" }
+        val sourceHash = sha256(source)
+        check(sourceHash in SUPPORTED_BASE_HASHES) { "Rain APK differs from the supported builds" }
         val work = File(context.filesDir, "payload").apply { mkdirs() }
         val original = File(work, "original-module.apk")
         ZipFile(source).use { apk ->
@@ -57,7 +58,7 @@ internal class CacheInstaller(private val context: Context) {
         root(
             """
             set -eu
-            test "${'$'}(sha256sum ${quote(source.path)} | cut -d ' ' -f 1)" = ${quote(BASE_SHA)}
+            test "${'$'}(sha256sum ${quote(source.path)} | cut -d ' ' -f 1)" = ${quote(sourceHash)}
             test "${'$'}(sha256sum ${quote(CACHE)} | cut -d ' ' -f 1)" = ${quote(previous)}
             cp ${quote(output.path)} ${quote("$CACHE.raincompat-new")}
             chown $ownership ${quote("$CACHE.raincompat-new")}
@@ -148,8 +149,11 @@ internal class CacheInstaller(private val context: Context) {
         private const val TARGET = "dev.raincord.app"
         private const val CACHE =
             "/data/user/0/dev.raincord.app/cache/lspatch/dev.raincord.xposed/3404327306.apk"
-        private const val BASE_SHA =
-            "ad3f403589d4681f6efbf200b900022b4c438b31a27d88b4903387ee6af850f2"
+        private val SUPPORTED_BASE_HASHES =
+            setOf(
+                "ad3f403589d4681f6efbf200b900022b4c438b31a27d88b4903387ee6af850f2",
+                "5c7c607e44a48e852bd92406f69c00f1cf22851c7ac86ef71725cacbaa19045b",
+            )
         private const val ORIGINAL_SHA =
             "4532b8c4041d54888206ae9501f841003f60ec20acf06480774ffcfbf2295066"
     }

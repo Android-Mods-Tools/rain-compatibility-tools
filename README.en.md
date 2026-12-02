@@ -2,12 +2,12 @@
 
 [日本語](README.md) | English
 
-A Root app for investigating intermittent Rain startup/reopen crashes on Android 17, with a narrowly scoped recovery for missing activity resources. **It does not claim to fix every crash.**
+A root app for diagnosing intermittent Rain startup crashes on Android 16 and 17, with a narrowly scoped recovery for missing activity resources.
 
 ## Supported environment
 
 - Rain `dev.raincord.app` 344.13 Stable (344013), also checked against the installed APK SHA-256.
-- Android 17 / SDK 37, primary Android user, with Root access.
+- Android 16 or 17 and root access in the primary Android profile. The supported Rain APK, its cache and the hook targets were checked on arrows We2 Plus (M08).
 - Uses Rain’s existing embedded LSPatch engine. Do not additionally inject Vector into Rain: the two engines caused a reproducible native startup crash during testing.
 
 ## Usage
