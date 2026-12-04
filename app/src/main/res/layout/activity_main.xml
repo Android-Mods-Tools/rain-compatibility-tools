@@ -1,22 +1,34 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" xmlns:app="http://schemas.android.com/apk/res-auto" android:id="@+id/root" android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical">
   <com.google.android.material.appbar.MaterialToolbar android:layout_width="match_parent" android:layout_height="wrap_content" app:title="@string/app_name"/>
-  <ScrollView android:id="@+id/scroll" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:fillViewport="true">
-    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:padding="24dp">
-      <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:text="@string/title" android:textAppearance="?attr/textAppearanceHeadlineMedium"/>
-      <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="16dp" android:text="@string/summary" android:textAppearance="?attr/textAppearanceBodyLarge"/>
-      <com.google.android.material.materialswitch.MaterialSwitch android:id="@+id/enabled_switch" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="24dp" android:minHeight="64dp" android:text="@string/enable"/>
-      <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="12dp" android:text="@string/restart_note" android:textAppearance="?attr/textAppearanceBodyMedium"/>
-      <com.google.android.material.card.MaterialCardView android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="24dp" app:cardBackgroundColor="?attr/colorSurfaceContainer" app:strokeWidth="0dp" app:cardCornerRadius="24dp">
-        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:padding="24dp">
-          <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:text="@string/status_title" android:textAppearance="?attr/textAppearanceTitleMedium"/>
-          <TextView android:id="@+id/state" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="12dp" android:textAppearance="?attr/textAppearanceBodyLarge"/>
+  <ScrollView android:id="@+id/scroll" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:fillViewport="true" android:clipToPadding="false" android:scrollbarStyle="outsideOverlay">
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:paddingHorizontal="16dp" android:paddingTop="8dp" android:paddingBottom="24dp">
+
+      <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:paddingHorizontal="4dp" android:text="@string/title" android:textAppearance="?attr/textAppearanceHeadlineSmall"/>
+      <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="4dp" android:paddingHorizontal="4dp" android:text="@string/summary" android:textAppearance="?attr/textAppearanceBodyMedium" android:textColor="?attr/colorOnSurfaceVariant"/>
+
+      <!-- Setting -->
+      <com.google.android.material.card.MaterialCardView android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="16dp" app:cardBackgroundColor="?attr/colorSurfaceContainer" app:strokeWidth="0dp" app:cardCornerRadius="16dp">
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:paddingHorizontal="16dp" android:paddingVertical="8dp">
+          <com.google.android.material.materialswitch.MaterialSwitch android:id="@+id/enabled_switch" android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="56dp" android:text="@string/enable" android:textAppearance="?attr/textAppearanceTitleSmall"/>
+          <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginBottom="8dp" android:text="@string/restart_note" android:textAppearance="?attr/textAppearanceBodySmall" android:textColor="?attr/colorOnSurfaceVariant"/>
         </LinearLayout>
       </com.google.android.material.card.MaterialCardView>
-      <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="24dp" android:text="@string/limitations" android:textAppearance="?attr/textAppearanceBodyMedium"/>
-      <com.google.android.material.button.MaterialButton android:id="@+id/diagnostics" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="16dp" android:text="@string/read_diagnostics"/>
-      <com.google.android.material.button.MaterialButton android:id="@+id/licenses" style="?attr/borderlessButtonStyle" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="16dp" android:text="@string/licenses"/>
-      <TextView android:id="@+id/version" android:layout_width="match_parent" android:layout_height="wrap_content" android:textAppearance="?attr/textAppearanceBodySmall"/>
+
+      <!-- Status -->
+      <com.google.android.material.card.MaterialCardView android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="12dp" app:cardBackgroundColor="?attr/colorSurfaceContainer" app:strokeWidth="0dp" app:cardCornerRadius="16dp">
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:padding="16dp">
+          <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:text="@string/status_title" android:textAppearance="?attr/textAppearanceLabelLarge" android:textColor="?attr/colorPrimary" android:accessibilityHeading="true"/>
+          <TextView android:id="@+id/state" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="4dp" android:textAppearance="?attr/textAppearanceBodyLarge" android:textColor="?attr/colorOnSurface" android:accessibilityLiveRegion="polite"/>
+          <com.google.android.material.button.MaterialButton android:id="@+id/diagnostics" style="?attr/materialButtonOutlinedStyle" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="8dp" android:minHeight="48dp" android:text="@string/read_diagnostics"/>
+        </LinearLayout>
+      </com.google.android.material.card.MaterialCardView>
+
+      <!-- About -->
+      <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="16dp" android:paddingHorizontal="4dp" android:text="@string/limitations" android:textAppearance="?attr/textAppearanceBodySmall" android:textColor="?attr/colorOnSurfaceVariant"/>
+      <com.google.android.material.divider.MaterialDivider android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="12dp"/>
+      <com.google.android.material.button.MaterialButton android:id="@+id/licenses" style="?attr/borderlessButtonStyle" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="4dp" android:minHeight="48dp" android:text="@string/licenses"/>
+      <TextView android:id="@+id/version" android:layout_width="match_parent" android:layout_height="wrap_content" android:paddingHorizontal="4dp" android:textAppearance="?attr/textAppearanceBodySmall" android:textColor="?attr/colorOnSurfaceVariant"/>
     </LinearLayout>
   </ScrollView>
 </LinearLayout>

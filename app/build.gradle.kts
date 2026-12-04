@@ -19,8 +19,8 @@ android {
         applicationId = "dev.ryuya.raincompat"
         minSdk = 36
         targetSdk = 37
-        versionCode = 5
-        versionName = "0.1.4"
+        versionCode = 6
+        versionName = "0.1.5"
     }
     buildFeatures { buildConfig = true }
     signingConfigs {
