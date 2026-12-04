@@ -3,6 +3,7 @@ package dev.ryuya.raincompat
 import android.os.Bundle
 import android.view.View
 import android.view.WindowInsets
+import android.widget.ScrollView
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import com.google.android.material.color.DynamicColors
@@ -28,6 +29,12 @@ class MainActivity : AppCompatActivity() {
         DynamicColors.applyToActivityIfAvailable(this)
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
+        if (resources.configuration.screenWidthDp >= 680) {
+            val body = findViewById<ScrollView>(R.id.scroll).getChildAt(0)
+            body.layoutParams = body.layoutParams.apply {
+                width = (640 * resources.displayMetrics.density).toInt()
+            }
+        }
         findViewById<View>(R.id.root).setOnApplyWindowInsetsListener { view, insets ->
             val bars =
                 insets.getInsets(
@@ -99,13 +106,18 @@ class MainActivity : AppCompatActivity() {
                         .joinToString("\n\n")
                 }
                 runOnUiThread {
-                    MaterialAlertDialogBuilder(this)
-                        .setTitle(R.string.status_title)
-                        .setMessage(
-                            result.getOrNull() ?: getString(R.string.diagnostics_unavailable),
-                        )
-                        .setPositiveButton(R.string.close, null)
-                        .show()
+                    val dialog = MaterialAlertDialogBuilder(this).setTitle(R.string.status_title)
+                    val padding = (24 * resources.displayMetrics.density).toInt()
+                    val body = ScrollView(dialog.context).apply {
+                        addView(TextView(context).apply {
+                            text = result.getOrNull()?.takeIf(String::isNotBlank)
+                                ?: getString(R.string.diagnostics_unavailable)
+                            setTextIsSelectable(true)
+                            textSize = 14f
+                            setPaddingRelative(padding, padding / 2, padding, padding / 2)
+                        })
+                    }
+                    dialog.setView(body).setPositiveButton(R.string.close, null).show()
                 }
             }
         }
