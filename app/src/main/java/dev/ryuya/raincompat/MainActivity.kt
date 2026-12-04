@@ -59,9 +59,14 @@ class MainActivity : AppCompatActivity() {
                         if (error != null)
                             MaterialAlertDialogBuilder(this@MainActivity)
                                 .setTitle(R.string.operation_failed)
-                                .setMessage(error.message)
+                                .setMessage(error.message?.takeIf { it.isNotBlank() } ?: error.javaClass.simpleName)
                                 .setPositiveButton(R.string.close, null)
                                 .show()
+                                .findViewById<android.widget.TextView>(android.R.id.message)
+                                ?.apply {
+                                    setTextIsSelectable(true)
+                                    setLineSpacing(4 * resources.displayMetrics.density, 1f)
+                                }
                         else
                             MaterialAlertDialogBuilder(this@MainActivity)
                                 .setMessage(R.string.applied)
@@ -169,5 +174,10 @@ class MainActivity : AppCompatActivity() {
             .setMessage(content)
             .setPositiveButton(R.string.close, null)
             .show()
+            .findViewById<android.widget.TextView>(android.R.id.message)
+            ?.apply {
+                setTextIsSelectable(true)
+                setLineSpacing(4 * resources.displayMetrics.density, 1f)
+            }
     }
 }
