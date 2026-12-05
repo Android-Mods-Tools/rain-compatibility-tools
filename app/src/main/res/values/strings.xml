@@ -4,8 +4,10 @@
   <string name="description">Startup resource recovery for Rain on Android 16 and 17.</string>
   <string name="title">Rain startup recovery</string>
   <string name="summary">If Android returns no resources when Rain opens, retry once. Normal launches are unchanged.</string>
+  <string name="prerequisites_title">Before enabling</string>
+  <string name="prerequisites">Requires root, Android 16 or 17, and Rain 344.13 (344013).</string>
   <string name="enable">Recover missing resources</string>
-  <string name="restart_note">Requires root. Uses Rain’s built-in LSPatch, so don’t enable Vector injection for Rain. Applies on Rain’s next natural start; Rain isn’t closed. Reapply after clearing Rain’s cache.</string>
+  <string name="restart_note">Uses Rain’s built-in LSPatch, so don’t enable Vector injection for Rain. Applies on Rain’s next natural start; Rain isn’t closed. Reapply after clearing Rain’s cache.</string>
   <string name="status_title">Diagnostics</string>
   <string name="status_waiting">Waiting for Rain</string>
   <string name="status_ready">Loaded and ready</string>
@@ -16,7 +18,7 @@
   <string name="status_retry_failed">Still unavailable after retry</string>
   <string name="counts">Recovered: %1$d · Failed: %2$d</string>
   <string name="last_updated">Updated %1$s</string>
-  <string name="limitations">Requires Rain 344.13 (344013) on Android 16 or 17. Covers startup resources only. No messages or account data are collected.</string>
+  <string name="limitations">Covers startup resources only. No messages or account data are collected.</string>
   <string name="licenses">Open-source licenses</string>
   <string name="close">Close</string>
   <string name="version">Version %1$s</string>

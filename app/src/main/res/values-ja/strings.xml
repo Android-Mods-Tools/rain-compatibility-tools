@@ -4,8 +4,10 @@
   <string name="description">Android 16・17でのRain起動時のリソース不足を補修します。</string>
   <string name="title">Rainの起動補修</string>
   <string name="summary">Rainを開くときにリソースを取得できなければ、一度だけ再試行します。通常の起動は変わりません。</string>
+  <string name="prerequisites_title">有効にする前に</string>
+  <string name="prerequisites">Root、Android 16・17、Rain 344.13（344013）が必要です。</string>
   <string name="enable">リソース不足を補修</string>
-  <string name="restart_note">Rootが必要です。Rain内蔵のLSPatchを使うため、VectorでRainへの注入は有効にしないでください。Rainは終了せず、次の自然な起動から反映します。キャッシュ消去後は再適用してください。</string>
+  <string name="restart_note">Rain内蔵のLSPatchを使うため、VectorでRainへの注入は有効にしないでください。Rainは終了せず、次の自然な起動から反映します。キャッシュ消去後は再適用してください。</string>
   <string name="status_title">診断</string>
   <string name="status_waiting">Rainの起動待ち</string>
   <string name="status_ready">読み込み済み</string>
@@ -16,7 +18,7 @@
   <string name="status_retry_failed">再試行しても取得できませんでした</string>
   <string name="counts">補修: %1$d回 ・ 未復旧: %2$d回</string>
   <string name="last_updated">更新: %1$s</string>
-  <string name="limitations">Android 16・17とRain 344.13（344013）が必要です。対象は起動時のリソースのみ。メッセージやアカウント情報は収集しません。</string>
+  <string name="limitations">対象は起動時のリソースのみ。メッセージやアカウント情報は収集しません。</string>
   <string name="licenses">オープンソースライセンス</string>
   <string name="close">閉じる</string>
   <string name="version">バージョン %1$s</string>
