@@ -112,7 +112,7 @@ val dependencyLicenses =
                 .copyTo(out.resolve("Apache-2.0.txt"), true)
             rootProject
                 .file("third_party/KOTLIN-2.4.21.txt")
-                .copyTo(out.resolve("KOTLIN-2.4.21.txt"), true)
+                .copyTo(out.resolve("KOTLIN-LICENSE.txt"), true)
             val notices = buildString {
                 append(
                     "Bundled runtime dependencies (including transitive dependencies), plus compile-only Xposed API.\n\n",

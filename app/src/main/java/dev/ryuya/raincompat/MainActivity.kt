@@ -127,27 +127,7 @@ class MainActivity : AppCompatActivity() {
             }
         }
         findViewById<View>(R.id.licenses).setOnClickListener {
-            MaterialAlertDialogBuilder(this)
-                .setTitle(R.string.licenses)
-                .setItems(
-                    arrayOf(
-                        getString(R.string.app_license),
-                        "Material Components · Apache 2.0",
-                        "AndroidX · Apache 2.0",
-                        "Kotlin · licenses",
-                        "Xposed API (compile only) · Apache 2.0",
-                    ),
-                ) { _, index ->
-                    showLicense(
-                        when (index) {
-                            0 -> "APP_LICENSE.txt"
-                            3 -> "KOTLIN-2.2.10.txt"
-                            else -> "Apache-2.0.txt"
-                        },
-                    )
-                }
-                .setNegativeButton(R.string.close, null)
-                .show()
+            startActivity(android.content.Intent(this, LicensesActivity::class.java))
         }
         findViewById<TextView>(R.id.version).text =
             getString(R.string.version, BuildConfig.VERSION_NAME)
@@ -165,19 +145,5 @@ class MainActivity : AppCompatActivity() {
     override fun onDestroy() {
         worker.shutdown()
         super.onDestroy()
-    }
-
-    private fun showLicense(file: String) {
-        val content = assets.open(file).bufferedReader().use { it.readText() }
-        MaterialAlertDialogBuilder(this)
-            .setTitle(R.string.licenses)
-            .setMessage(content)
-            .setPositiveButton(R.string.close, null)
-            .show()
-            .findViewById<android.widget.TextView>(android.R.id.message)
-            ?.apply {
-                setTextIsSelectable(true)
-                setLineSpacing(4 * resources.displayMetrics.density, 1f)
-            }
     }
 }
