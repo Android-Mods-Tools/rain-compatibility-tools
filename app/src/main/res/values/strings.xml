@@ -32,6 +32,7 @@
   <string name="event_activity_start">Creating first activity context</string>
   <string name="event_activity_ready">First activity context created</string>
   <string name="event_activity_failed">First activity context failed</string>
+  <string name="event_bg_memory_trimmed">Background GPU cache and native heap trimmed</string>
   <string name="event_exit">Previous exit · reason %1$d · status %2$d</string>
   <string name="event_unknown">Diagnostic event</string>
   <string name="config_on">On · applies on Rain’s next natural start</string>

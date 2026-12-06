@@ -74,6 +74,7 @@ internal class CacheInstaller(private val context: Context) {
             .edit()
             .putBoolean("enabled", enabled)
             .putString("installed_sha", expected)
+            .putInt("applied_version", BuildConfig.VERSION_CODE)
             .putString("state", if (enabled) "waiting" else "disabled")
             .commit()
     }
@@ -105,6 +106,10 @@ internal class CacheInstaller(private val context: Context) {
                 zip.closeEntry()
                 zip.putNextEntry(ZipEntry("classes2.dex"))
                 context.assets.open("classes.dex").use { it.copyTo(zip) }
+                zip.closeEntry()
+                // Rain 側の Scudo ヒープ返却 JNI ロード用に、自身の APK パスを記録する（実行時に署名検証を行う）。
+                zip.putNextEntry(ZipEntry("assets/raincompat_apk"))
+                zip.write(context.applicationInfo.sourceDir.toByteArray())
                 zip.closeEntry()
             }
         }

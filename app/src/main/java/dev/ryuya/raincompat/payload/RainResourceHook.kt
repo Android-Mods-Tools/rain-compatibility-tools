@@ -128,7 +128,10 @@ class RainResourceHook : IXposedHookLoadPackage {
                                 Diagnostics.attach(it)
                                 RetryPolicyRuntime.start(it)
                             }
-                            Log.i(TAG, "READY existing LSPatch; resource retry installed")
+                            (call.thisObject as? Application)?.let { app ->
+                                RainBackgroundMemoryTrim.install(app)
+                            }
+                            Log.i(TAG, "READY existing LSPatch; resource retry and bg trim installed")
                         }
                     },
                 )

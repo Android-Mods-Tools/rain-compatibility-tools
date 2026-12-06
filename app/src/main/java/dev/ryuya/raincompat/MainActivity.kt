@@ -24,6 +24,7 @@ class MainActivity : AppCompatActivity() {
 
     private val settings
         get() = getSharedPreferences("settings", MODE_PRIVATE)
+    private var syncedPayload = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         DynamicColors.applyToActivityIfAvailable(this)
@@ -98,6 +99,8 @@ class MainActivity : AppCompatActivity() {
                                         getString(R.string.event_activity_failed)
                                     "repaired" -> getString(R.string.status_repaired)
                                     "retry_failed" -> getString(R.string.status_retry_failed)
+                                    "bg_memory_trimmed" ->
+                                        getString(R.string.event_bg_memory_trimmed)
                                     "previous_exit" ->
                                         getString(
                                             R.string.event_exit,
@@ -140,6 +143,15 @@ class MainActivity : AppCompatActivity() {
                 if (settings.getBoolean("enabled", false)) R.string.config_on
                 else R.string.config_off,
             )
+        // アプリ更新後に既に有効状態なら、最新の payload (classes2.dex) へ自動更新する。
+        if (
+            !syncedPayload &&
+                settings.getBoolean("enabled", false) &&
+                settings.getInt("applied_version", 0) != BuildConfig.VERSION_CODE
+        ) {
+            syncedPayload = true
+            worker.execute { runCatching { CacheInstaller(this@MainActivity).apply(true) } }
+        }
     }
 
     override fun onDestroy() {

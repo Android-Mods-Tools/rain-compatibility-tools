@@ -65,4 +65,26 @@ class ResourceRetryTest {
             }
         assertSame(exception, thrown)
     }
+
+    @Test
+    fun backgroundTrimRequiresNoStartedActivitiesAndNoVisibleWindow() {
+        assertTrue(
+            dev.ryuya.raincompat.payload.RainBackgroundTrimPolicy.shouldTrim(
+                startedActivities = 0,
+                hasVisibleWindow = false,
+            ),
+        )
+        assertFalse(
+            dev.ryuya.raincompat.payload.RainBackgroundTrimPolicy.shouldTrim(
+                startedActivities = 1,
+                hasVisibleWindow = false,
+            ),
+        )
+        assertFalse(
+            dev.ryuya.raincompat.payload.RainBackgroundTrimPolicy.shouldTrim(
+                startedActivities = 0,
+                hasVisibleWindow = true,
+            ),
+        )
+    }
 }

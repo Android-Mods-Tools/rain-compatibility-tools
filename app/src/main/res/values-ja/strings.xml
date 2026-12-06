@@ -32,6 +32,7 @@
   <string name="event_activity_start">最初の画面Contextを生成開始</string>
   <string name="event_activity_ready">最初の画面Contextを生成完了</string>
   <string name="event_activity_failed">最初の画面Contextの生成に失敗</string>
+  <string name="event_bg_memory_trimmed">バックグラウンドGPUキャッシュ・ネイティブヒープを回収</string>
   <string name="event_exit">前回の終了 ・ 理由 %1$d ・ 終了コード %2$d</string>
   <string name="event_unknown">診断イベント</string>
   <string name="config_on">オン ・ Rainの次の自然な起動から有効</string>
