@@ -154,7 +154,15 @@ internal object RainBackgroundMemoryTrim {
     private val recordedOnce = AtomicBoolean(false)
 
     private val hardwareRendererClass: Class<*>? by lazy {
-        runCatching { Class.forName("android.graphics.HardwareRenderer") }.getOrNull()
+        runCatching {
+            Class.forName(
+                RainPayloadDexBindings.className(
+                    "rain_bg_memory_trim",
+                    "hardwareRenderer",
+                    "android.graphics.HardwareRenderer",
+                ),
+            )
+        }.getOrNull()
     }
 
     private val trimCachesMethod: Method? by lazy {
@@ -183,7 +191,15 @@ internal object RainBackgroundMemoryTrim {
     }
 
     private val windowManagerGlobalClass: Class<*>? by lazy {
-        runCatching { Class.forName("android.view.WindowManagerGlobal") }.getOrNull()
+        runCatching {
+            Class.forName(
+                RainPayloadDexBindings.className(
+                    "rain_bg_memory_trim",
+                    "windowManagerGlobal",
+                    "android.view.WindowManagerGlobal",
+                ),
+            )
+        }.getOrNull()
     }
 
     private val wmgGetInstance: Method? by lazy {

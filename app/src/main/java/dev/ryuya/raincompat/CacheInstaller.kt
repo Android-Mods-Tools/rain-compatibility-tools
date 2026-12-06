@@ -111,6 +111,13 @@ internal class CacheInstaller(private val context: Context) {
                 zip.putNextEntry(ZipEntry("assets/raincompat_apk"))
                 zip.write(context.applicationInfo.sourceDir.toByteArray())
                 zip.closeEntry()
+                // 機能別 DexKit 解決結果を framework.jar 世代情報付きでペイロードへ埋め込む。
+                val dexBindings = RainDexResolvers.buildPayloadProperties(context)
+                if (dexBindings.isNotEmpty()) {
+                    zip.putNextEntry(ZipEntry("assets/raincompat_dexkit.properties"))
+                    zip.write(dexBindings.toByteArray())
+                    zip.closeEntry()
+                }
             }
         }
         return output

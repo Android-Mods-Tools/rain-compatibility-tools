@@ -28,19 +28,44 @@ class RainResourceHook : IXposedHookLoadPackage {
             return
         val handles = mutableListOf<XC_MethodHook.Unhook>()
         try {
-            val contextImpl = Class.forName("android.app.ContextImpl")
+            val contextImpl =
+                Class.forName(
+                    RainPayloadDexBindings.className(
+                        "rain_resource_retry",
+                        "contextImpl",
+                        "android.app.ContextImpl",
+                    ),
+                )
             val activity =
                 contextImpl.getDeclaredMethod(
                     "createActivityContext",
-                    Class.forName("android.app.ActivityThread"),
-                    Class.forName("android.app.LoadedApk"),
+                    Class.forName(
+                        RainPayloadDexBindings.className(
+                            "rain_resource_retry",
+                            "activityThread",
+                            "android.app.ActivityThread",
+                        ),
+                    ),
+                    Class.forName(
+                        RainPayloadDexBindings.className(
+                            "rain_resource_retry",
+                            "loadedApk",
+                            "android.app.LoadedApk",
+                        ),
+                    ),
                     ActivityInfo::class.java,
                     IBinder::class.java,
                     Int::class.javaPrimitiveType,
                     Configuration::class.java,
                 )
             val resources =
-                Class.forName("android.app.ResourcesManager")
+                Class.forName(
+                        RainPayloadDexBindings.className(
+                            "rain_resource_retry",
+                            "resourcesManager",
+                            "android.app.ResourcesManager",
+                        ),
+                    )
                     .getDeclaredMethod(
                         "createBaseTokenResources",
                         IBinder::class.java,
@@ -51,7 +76,13 @@ class RainResourceHook : IXposedHookLoadPackage {
                         Array<String>::class.java,
                         Int::class.javaPrimitiveType,
                         Configuration::class.java,
-                        Class.forName("android.content.res.CompatibilityInfo"),
+                        Class.forName(
+                            RainPayloadDexBindings.className(
+                                "rain_resource_retry",
+                                "compatInfo",
+                                "android.content.res.CompatibilityInfo",
+                            ),
+                        ),
                         ClassLoader::class.java,
                         List::class.java,
                     )

@@ -26,8 +26,8 @@ android {
         applicationId = "dev.ryuya.raincompat"
         minSdk = 36
         targetSdk = 37
-        versionCode = 11
-        versionName = "0.1.10"
+        versionCode = 12
+        versionName = "0.1.11"
         externalNativeBuild {
             cmake {
                 abiFilters("arm64-v8a")
@@ -62,6 +62,7 @@ dependencies {
     // Rain embeds LSPatch API 93. The injected payload uses its legacy bridge,
     // not a second modern Vector runtime. Never package the API implementation.
     compileOnly("de.robv.android.xposed:api:82")
+    implementation("org.luckypray:dexkit:2.3.0")
     implementation("com.google.android.material:material:1.14.0")
     testImplementation("junit:junit:4.13.2")
 }
