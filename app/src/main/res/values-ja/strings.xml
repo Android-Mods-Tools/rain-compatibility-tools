@@ -5,7 +5,7 @@
   <string name="title">Rainの起動補修</string>
   <string name="summary">Rainを開くときにリソースを取得できなければ、一度だけ再試行します。通常の起動は変わりません。</string>
   <string name="prerequisites_title">有効にする前に</string>
-  <string name="prerequisites">Root、Android 16・17、Rain 344.13（344013）が必要です。</string>
+  <string name="prerequisites">Root、Android 16 以降、Rain（LSPatch）が必要です。</string>
   <string name="enable">リソース不足を補修</string>
   <string name="restart_note">Rain内蔵のLSPatchを使うため、VectorでRainへの注入は有効にしないでください。Rainは終了せず、次の自然な起動から反映します。キャッシュ消去後は再適用してください。</string>
   <string name="status_title">診断</string>

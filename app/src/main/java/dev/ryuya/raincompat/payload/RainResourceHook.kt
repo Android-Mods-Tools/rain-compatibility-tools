@@ -23,7 +23,7 @@ class RainResourceHook : IXposedHookLoadPackage {
         if (
             param.packageName != TARGET ||
                 param.processName != TARGET ||
-                Build.VERSION.SDK_INT !in 36..37
+                Build.VERSION.SDK_INT < 36
         )
             return
         val handles = mutableListOf<XC_MethodHook.Unhook>()
