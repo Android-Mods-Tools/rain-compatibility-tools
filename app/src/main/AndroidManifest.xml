@@ -13,6 +13,6 @@
       </intent-filter>
     </activity>
     <provider android:name=".ConfigProvider" android:authorities="${applicationId}.config" android:exported="true"/>
-    <provider android:name=".DexKitProvider" android:authorities="${applicationId}.dexkit" android:exported="true"/>
+    <provider android:name=".DexKitProvider" android:authorities="${applicationId}.dexkit" android:exported="false"/>
   </application>
 </manifest>

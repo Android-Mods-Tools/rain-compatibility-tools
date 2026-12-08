@@ -12,6 +12,7 @@
   <string name="status_waiting">Rainの起動待ち</string>
   <string name="status_ready">読み込み済み</string>
   <string name="status_disabled">補修はオフ</string>
+  <string name="status_blocked">クラッシュ保護により一時停止中</string>
   <string name="status_unsupported">未対応のRainまたはAndroidです</string>
   <string name="status_setup_failed">補修を組み込めませんでした</string>
   <string name="status_repaired">リソースを補修しました</string>
@@ -33,8 +34,12 @@
   <string name="event_activity_ready">最初の画面Contextを生成完了</string>
   <string name="event_activity_failed">最初の画面Contextの生成に失敗</string>
   <string name="event_bg_memory_trimmed">バックグラウンドGPUキャッシュ・ネイティブヒープを回収</string>
+  <string name="event_crash_guard_blocked">クラッシュ保護が作動しフックを抑止しました</string>
+  <string name="event_crash_guard_reset">クラッシュ保護をリセットしました</string>
   <string name="event_exit">前回の終了 ・ 理由 %1$d ・ 終了コード %2$d</string>
   <string name="event_unknown">診断イベント</string>
   <string name="config_on">オン ・ Rainの次の自然な起動から有効</string>
   <string name="config_off">オフ ・ 未設定</string>
+  <string name="guard_reset">クラッシュ保護をリセット</string>
+  <string name="guard_reset_done">クラッシュ保護をリセットしました。Rainの次の自然な起動から反映します。</string>
 </resources>

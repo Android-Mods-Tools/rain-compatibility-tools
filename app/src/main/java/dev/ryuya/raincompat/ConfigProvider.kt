@@ -32,7 +32,11 @@ class ConfigProvider : ContentProvider() {
         if ("dev.raincord.app" !in packages) throw SecurityException("Rain required")
         val prefs = app.getSharedPreferences("settings", 0)
         return when (method) {
-            "read" -> Bundle().apply { putBoolean("enabled", prefs.getBoolean("enabled", true)) }
+            "read" ->
+                Bundle().apply {
+                    putBoolean("enabled", prefs.getBoolean("enabled", true))
+                    putLong("reset_epoch", prefs.getLong("reset_epoch", 0L))
+                }
             "report" -> {
                 val state = extras?.getString("state")
                 require(
@@ -40,6 +44,7 @@ class ConfigProvider : ContentProvider() {
                         setOf(
                             "ready",
                             "disabled",
+                            "blocked",
                             "unsupported",
                             "setup_failed",
                             "repaired",

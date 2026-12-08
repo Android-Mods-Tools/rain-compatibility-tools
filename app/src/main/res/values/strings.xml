@@ -12,6 +12,7 @@
   <string name="status_waiting">Waiting for Rain</string>
   <string name="status_ready">Loaded and ready</string>
   <string name="status_disabled">Recovery off</string>
+  <string name="status_blocked">Paused by crash guard</string>
   <string name="status_unsupported">Unsupported Rain or Android version</string>
   <string name="status_setup_failed">Couldn’t install recovery</string>
   <string name="status_repaired">Resources recovered</string>
@@ -33,8 +34,12 @@
   <string name="event_activity_ready">First activity context created</string>
   <string name="event_activity_failed">First activity context failed</string>
   <string name="event_bg_memory_trimmed">Background GPU cache and native heap trimmed</string>
+  <string name="event_crash_guard_blocked">Crash guard paused hooks (stock fallback)</string>
+  <string name="event_crash_guard_reset">Crash guard reset</string>
   <string name="event_exit">Previous exit · reason %1$d · status %2$d</string>
   <string name="event_unknown">Diagnostic event</string>
   <string name="config_on">On · applies on Rain’s next natural start</string>
   <string name="config_off">Off · not configured</string>
+  <string name="guard_reset">Reset crash guard</string>
+  <string name="guard_reset_done">Crash guard reset. Applies on Rain’s next natural start.</string>
 </resources>

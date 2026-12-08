@@ -1,5 +1,6 @@
 package dev.ryuya.raincompat
 
+import android.annotation.SuppressLint
 import android.os.Bundle
 import android.view.View
 import android.view.WindowInsets
@@ -101,6 +102,10 @@ class MainActivity : AppCompatActivity() {
                                     "retry_failed" -> getString(R.string.status_retry_failed)
                                     "bg_memory_trimmed" ->
                                         getString(R.string.event_bg_memory_trimmed)
+                                    "crash_guard_blocked" ->
+                                        getString(R.string.event_crash_guard_blocked)
+                                    "crash_guard_reset" ->
+                                        getString(R.string.event_crash_guard_reset)
                                     "previous_exit" ->
                                         getString(
                                             R.string.event_exit,
@@ -129,6 +134,20 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }
+        findViewById<View>(R.id.reset_guard).setOnClickListener { button ->
+            button.isEnabled = false
+            worker.execute {
+                resetCrashGuardState()
+                runOnUiThread {
+                    button.isEnabled = true
+                    refreshStateLabel()
+                    MaterialAlertDialogBuilder(this@MainActivity)
+                        .setMessage(R.string.guard_reset_done)
+                        .setPositiveButton(R.string.close, null)
+                        .show()
+                }
+            }
+        }
         findViewById<View>(R.id.licenses).setOnClickListener {
             startActivity(android.content.Intent(this, LicensesActivity::class.java))
         }
@@ -136,13 +155,30 @@ class MainActivity : AppCompatActivity() {
             getString(R.string.version, BuildConfig.VERSION_NAME)
     }
 
+    @SuppressLint("ApplySharedPref") // 手動リセット世代は直後の Rain 起動から参照されるため同期保存する。
+    private fun resetCrashGuardState() {
+        val nextEpoch = System.currentTimeMillis()
+        val edit = settings.edit().putLong("reset_epoch", nextEpoch)
+        if (settings.getString("state", null) == "blocked") {
+            edit.putString("state", if (settings.getBoolean("enabled", false)) "waiting" else "disabled")
+        }
+        edit.commit()
+        runCatching { CacheInstaller(this).resetCrashGuard() }
+    }
+
+    private fun refreshStateLabel() {
+        val label =
+            when {
+                settings.getString("state", null) == "blocked" -> R.string.status_blocked
+                settings.getBoolean("enabled", false) -> R.string.config_on
+                else -> R.string.config_off
+            }
+        findViewById<TextView>(R.id.state).setText(label)
+    }
+
     override fun onResume() {
         super.onResume()
-        findViewById<TextView>(R.id.state)
-            .setText(
-                if (settings.getBoolean("enabled", false)) R.string.config_on
-                else R.string.config_off,
-            )
+        refreshStateLabel()
         // アプリ更新後に既に有効状態なら、最新の payload (classes2.dex) へ自動更新する。
         if (
             !syncedPayload &&

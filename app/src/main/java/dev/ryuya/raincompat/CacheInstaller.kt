@@ -128,6 +128,14 @@ internal class CacheInstaller(private val context: Context) {
     fun diagnostics(): String =
         root("tail -n 30 /data/user/0/dev.raincord.app/files/raincompat/diagnostics.jsonl")
 
+    /**
+     * 手動リセット時に Rain の DE ストレージ上のクラッシュガード状態ファイルを削除する。
+     * パッケージ可視性制約で Rain から ConfigProvider が参照できない環境でも確実に解除できるようにする。
+     */
+    fun resetCrashGuard() {
+        root("rm -f ${quote(DE_CRASH_GUARD_PATH)}")
+    }
+
     private fun root(command: String): String {
         val resultFile = File(context.cacheDir, "root-result.txt")
         val process =
@@ -163,6 +171,8 @@ internal class CacheInstaller(private val context: Context) {
         private const val TARGET = "dev.raincord.app"
         private const val EMBEDDED_MODULE_ENTRY = "assets/lspatch/modules/dev.raincord.xposed.apk"
         private const val CACHE_DIR = "/data/user/0/dev.raincord.app/cache/lspatch/dev.raincord.xposed"
+        private const val DE_CRASH_GUARD_PATH =
+            "/data/user_de/0/dev.raincord.app/files/raincompat/crash_guard.properties"
         private const val PAYLOAD_ENTRYPOINT = "dev.ryuya.raincompat.payload.RainResourceHook"
 
         /** 埋め込みモジュール ZIP エントリの CRC から LSPatch キャッシュパスを動的に構築する。 */
