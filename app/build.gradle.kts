@@ -26,13 +26,26 @@ android {
         applicationId = "dev.ryuya.raincompat"
         minSdk = 36
         targetSdk = 37
-        versionCode = 14
-        versionName = "0.1.13"
+        versionCode = 15
+        versionName = "0.1.14"
+        ndk {
+            // 64bit arm64-v8a 専用のため libdexkit.so 等の不要 ABI を除外して APK を軽量化
+            abiFilters += "arm64-v8a"
+        }
         externalNativeBuild {
             cmake {
                 abiFilters("arm64-v8a")
             }
         }
+    }
+    androidResources {
+        // 対応ロケール（英語・日本語）のみ保持し依存ライブラリの不要翻訳を除外
+        localeFilters += listOf("en", "ja")
+    }
+    dependenciesInfo {
+        // Play ストア向け依存メタデータを APK / Bundle に含めない
+        includeInApk = false
+        includeInBundle = false
     }
     buildFeatures { buildConfig = true }
     signingConfigs {
@@ -47,8 +60,34 @@ android {
     buildTypes {
         release {
             isDebuggable = false
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+            )
+            vcsInfo { include = false }
             signingConfig = signingConfigs.findByName("distribution")
+        }
+    }
+    packaging {
+        jniLibs {
+            // APK 内非圧縮 STORED 配置により Rain プロセスから直接ロード可能にする
+            useLegacyPackaging = false
+        }
+        resources {
+            // 実行時に不要なビルド・ライブラリメタデータのみ除外（assets/** は維持）
+            excludes +=
+                listOf(
+                    "DebugProbesKt.bin",
+                    "kotlin/**",
+                    "META-INF/*.version",
+                    "META-INF/androidx/**",
+                    "META-INF/services/kotlinx.*",
+                    "META-INF/LICENSE*",
+                    "META-INF/NOTICE*",
+                    "META-INF/*.kotlin_module",
+                )
         }
     }
     compileOptions {
