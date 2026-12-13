@@ -28,9 +28,10 @@ class MainActivity : AppCompatActivity() {
     private var syncedPayload = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        DynamicColors.applyToActivityIfAvailable(this)
+        if (isMaterialYouEnabled(this)) DynamicColors.applyToActivityIfAvailable(this)
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
+        insertMaterialYouCard(findViewById(R.id.licenses))
         if (resources.configuration.screenWidthDp >= 680) {
             val body = findViewById<ScrollView>(R.id.scroll).getChildAt(0)
             body.layoutParams = body.layoutParams.apply {
