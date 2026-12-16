@@ -1,5 +1,6 @@
 package dev.ryuya.raincompat
 
+import android.app.ActivityManager.RunningAppProcessInfo
 import android.app.ApplicationExitInfo
 import dev.ryuya.raincompat.payload.RainCrashGuardStore
 import java.io.File
@@ -203,5 +204,224 @@ class RainCrashGuardTest {
         val later = store.beginAttempt(now = 200_000L, pid = 404, moduleVersion = 13, fingerprint = "fp1")
         assertTrue(later.allowed)
         assertFalse(later.blocked)
+    }
+
+    // PID ごとに 1 秒ずつ起動時刻を進め、起動から 100 ミリ秒後に終了情報を照合する。
+    private fun RainCrashGuardStore.start(pid: Int) =
+        beginAttempt(now = pid * 1_000L, pid = pid, moduleVersion = 18, fingerprint = "fp1")
+
+    private fun RainCrashGuardStore.attach(
+        pid: Int,
+        attempt: RainCrashGuardStore.AttemptOutcome,
+        reason: Int?,
+        importance: Int? = null,
+        timestamp: Long? = attempt.previousAttemptTime + 500L,
+    ) =
+        reconcileAttached(
+            now = pid * 1_000L + 100L,
+            pid = pid,
+            moduleVersion = 18,
+            hostVersion = 500L,
+            fingerprint = "fp1",
+            resetEpoch = 0L,
+            previousPid = attempt.previousPid,
+            previousAttemptTime = attempt.previousAttemptTime,
+            exitReason = reason,
+            exitTimestamp = timestamp,
+            exitImportance = importance,
+        )
+
+    private fun assertProvisionalCleared(state: RainCrashGuardStore.GuardState) {
+        assertEquals(-1, state.provisionalPid)
+        assertEquals(0, state.provisionalPrevCrashCount)
+        assertEquals(0L, state.provisionalPrevWindowStart)
+        assertFalse(state.provisionalPrevBlocked)
+    }
+
+    @Test
+    fun repeatedBenignExitsBeforeHealthyNeverAccumulate() {
+        val reasons =
+            listOf(
+                ApplicationExitInfo.REASON_OTHER,
+                ApplicationExitInfo.REASON_FREEZER,
+                ApplicationExitInfo.REASON_USER_REQUESTED,
+                ApplicationExitInfo.REASON_LOW_MEMORY,
+                ApplicationExitInfo.REASON_EXIT_SELF,
+                ApplicationExitInfo.REASON_USER_STOPPED,
+                ApplicationExitInfo.REASON_DEPENDENCY_DIED,
+                ApplicationExitInfo.REASON_PERMISSION_CHANGE,
+                ApplicationExitInfo.REASON_PACKAGE_STATE_CHANGE,
+                ApplicationExitInfo.REASON_PACKAGE_UPDATED,
+                ApplicationExitInfo.REASON_EXCESSIVE_RESOURCE_USAGE,
+                ApplicationExitInfo.REASON_ANR,
+            )
+        for (reason in reasons) {
+            withGuardFile { file ->
+                val store = RainCrashGuardStore(file)
+                store.start(1)
+                for (pid in 2..5) {
+                    val attempt = store.start(pid)
+                    assertTrue(attempt.allowed)
+                    assertEquals(1, store.readState().crashCount)
+                    val outcome = store.attach(pid, attempt, reason, RunningAppProcessInfo.IMPORTANCE_CACHED)
+                    assertTrue(outcome.allowed)
+                    assertFalse(outcome.blocked)
+                    assertFalse(outcome.unblocked)
+                    val state = store.readState()
+                    assertEquals("終了理由 $reason", 0, state.crashCount)
+                    assertEquals(0L, state.windowStart)
+                    assertEquals(-1, state.countedPid)
+                    assertTrue(state.pending)
+                    assertProvisionalCleared(state)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun benignThirdExitRestoresTwoCrashesAndStartsCurrentAttempt() {
+        for (reason in listOf(ApplicationExitInfo.REASON_OTHER, ApplicationExitInfo.REASON_FREEZER)) {
+            withGuardFile { file ->
+                val store = RainCrashGuardStore(file)
+                store.start(1)
+                store.attach(2, store.start(2), ApplicationExitInfo.REASON_CRASH)
+                store.attach(3, store.start(3), ApplicationExitInfo.REASON_CRASH_NATIVE)
+                val before = store.readState()
+                assertEquals(2, before.crashCount)
+                val attempt = store.start(4)
+                assertTrue(attempt.blocked)
+                assertFalse(store.readState().pending)
+
+                val reopened = RainCrashGuardStore(file)
+                val outcome = reopened.attach(4, attempt, reason)
+                assertTrue(outcome.unblocked)
+                assertTrue(outcome.allowed)
+                assertFalse(outcome.blocked)
+                assertFalse(outcome.resetTriggered)
+                assertEquals(
+                    before.copy(
+                        pending = true,
+                        lastPid = 4,
+                        lastAttemptTime = 4_100L,
+                        countedPid = -1,
+                        consumedExitTime = 3_500L,
+                    ),
+                    reopened.readState(),
+                )
+                reopened.markHealthy(4)
+                assertFalse(reopened.readState().pending)
+            }
+        }
+    }
+
+    @Test
+    fun rollbackRestoresLegacyStateAcrossWindowBoundary() = withGuardFile { file ->
+        checkNotNull(file.parentFile).mkdirs()
+        file.writeText(
+            """
+            crash_count=2
+            window_start=1000
+            pending=true
+            last_pid=3
+            last_attempt_time=3000
+            counted_pid=2
+            consumed_exit_time=2500
+            """.trimIndent(),
+        )
+        val store = RainCrashGuardStore(file, windowMs = 2_500L)
+        assertProvisionalCleared(store.readState())
+        // 前回の起動は時間窓内だが、最初のクラッシュからは時間窓を超えている。
+        val attempt = store.start(4)
+        assertEquals(1, store.readState().crashCount)
+        assertEquals(4_000L, store.readState().windowStart)
+        val outcome = store.attach(4, attempt, ApplicationExitInfo.REASON_OTHER, timestamp = null)
+        assertTrue(outcome.allowed)
+        assertFalse(outcome.unblocked)
+        val state = store.readState()
+        assertEquals(2, state.crashCount)
+        assertEquals(1_000L, state.windowStart)
+        assertEquals(2_500L, state.consumedExitTime)
+        assertProvisionalCleared(state)
+    }
+
+    @Test
+    fun confirmedCrashBlockSurvivesLaterBenignExit() = withGuardFile { file ->
+        val store = RainCrashGuardStore(file)
+        store.start(1)
+        for (pid in 2..4) {
+            val outcome = store.attach(pid, store.start(pid), ApplicationExitInfo.REASON_CRASH)
+            assertEquals(pid - 1, store.readState().crashCount)
+            assertEquals(pid == 4, outcome.blocked)
+            assertProvisionalCleared(store.readState())
+        }
+        val attempt = store.start(5)
+        assertTrue(attempt.blocked)
+        val outcome = store.attach(5, attempt, ApplicationExitInfo.REASON_OTHER, timestamp = 4_500L)
+        assertFalse(outcome.unblocked)
+        assertFalse(outcome.allowed)
+        assertTrue(outcome.blocked)
+        assertEquals(3, store.readState().crashCount)
+    }
+
+    @Test
+    fun postHealthyCrashesIncludeOnlyForegroundAnrs() = withGuardFile { file ->
+        val store = RainCrashGuardStore(file)
+        store.start(1)
+        for (pid in 2..4) {
+            store.markHealthy(pid - 1)
+            val outcome =
+                store.attach(
+                    pid,
+                    store.start(pid),
+                    ApplicationExitInfo.REASON_ANR,
+                    RunningAppProcessInfo.IMPORTANCE_CACHED,
+                )
+            assertTrue(outcome.allowed)
+            assertEquals(0, store.readState().crashCount)
+        }
+        val reasons =
+            listOf(
+                ApplicationExitInfo.REASON_CRASH,
+                ApplicationExitInfo.REASON_CRASH_NATIVE,
+                ApplicationExitInfo.REASON_ANR,
+            )
+        reasons.forEachIndexed { index, reason ->
+            val pid = 5 + index
+            store.markHealthy(pid - 1)
+            val attempt = store.start(pid)
+            assertTrue(attempt.allowed)
+            val outcome = store.attach(pid, attempt, reason, RunningAppProcessInfo.IMPORTANCE_FOREGROUND)
+            assertEquals(index == 2, outcome.blocked)
+            assertEquals(index + 1, store.readState().crashCount)
+            assertProvisionalCleared(store.readState())
+        }
+    }
+
+    @Test
+    fun anrAtVisibleOrUnknownImportanceIsACrash() {
+        val reason = ApplicationExitInfo.REASON_ANR
+        val visible = RunningAppProcessInfo.IMPORTANCE_VISIBLE
+        for (importance in listOf(null, -1, 0, visible)) {
+            assertTrue(RainCrashGuardStore.isCrashExit(reason, importance))
+            assertFalse(RainCrashGuardStore.isBenignExit(reason, importance))
+        }
+        assertFalse(RainCrashGuardStore.isCrashExit(reason, visible + 1))
+        assertTrue(RainCrashGuardStore.isBenignExit(reason, visible + 1))
+    }
+
+    @Test
+    fun missingReasonRemainsProvisionalUntilUnknownExitConfirmsIt() = withGuardFile { file ->
+        val store = RainCrashGuardStore(file)
+        store.start(1)
+        val attempt = store.start(2)
+        store.attach(2, attempt, reason = null, timestamp = null)
+        assertEquals(1, store.readState().provisionalPid)
+        store.attach(2, attempt, ApplicationExitInfo.REASON_UNKNOWN)
+        val confirmed = store.readState()
+        assertEquals(1, confirmed.crashCount)
+        assertEquals(1_500L, confirmed.consumedExitTime)
+        assertProvisionalCleared(confirmed)
+        store.attach(2, attempt, ApplicationExitInfo.REASON_CRASH)
+        assertEquals(confirmed, store.readState())
     }
 }

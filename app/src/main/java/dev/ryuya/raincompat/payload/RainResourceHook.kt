@@ -100,13 +100,14 @@ class RainResourceHook : IXposedHookLoadPackage {
                                     resetEpoch = resetEpoch,
                                     previousPid = previousPid,
                                     previousAttemptTime = previousAttemptTime,
-                                    exitReason = previousExit?.first,
-                                    exitTimestamp = previousExit?.second,
+                                    exitReason = previousExit?.reason,
+                                    exitTimestamp = previousExit?.timestamp,
+                                    exitImportance = previousExit?.importance,
                                 )
                             }.getOrNull()
 
-                        if (outcome?.resetTriggered == true) {
-                            Diagnostics.event("crash_guard_reset")
+                        if (outcome?.resetTriggered == true || outcome?.unblocked == true) {
+                            if (outcome.resetTriggered) Diagnostics.event("crash_guard_reset")
                             guardBlocked = false
                             if (!recoveryInstalled.get()) {
                                 installRecoveryHooks()

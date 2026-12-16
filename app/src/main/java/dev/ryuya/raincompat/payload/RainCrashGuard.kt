@@ -41,7 +41,19 @@ internal class RainCrashGuardStore(
         val lastAttemptTime: Long = 0L,
         val consumedExitTime: Long = 0L,
         val countedPid: Int = -1,
+        val provisionalPid: Int = -1,
+        val provisionalPrevCrashCount: Int = 0,
+        val provisionalPrevWindowStart: Long = 0L,
+        val provisionalPrevBlocked: Boolean = false,
     )
+
+    private fun GuardState.clearProvisional(): GuardState =
+        copy(
+            provisionalPid = -1,
+            provisionalPrevCrashCount = 0,
+            provisionalPrevWindowStart = 0L,
+            provisionalPrevBlocked = false,
+        )
 
     /** handleLoadPackage 段階での初期判定結果。 */
     data class AttemptOutcome(
@@ -57,7 +69,11 @@ internal class RainCrashGuardStore(
         val allowed: Boolean,
         val blocked: Boolean,
         val resetTriggered: Boolean,
+        val unblocked: Boolean = false,
     )
+
+    /** 前回プロセスの終了理由、終了時刻、終了時の重要度。 */
+    data class PreviousExit(val reason: Int, val timestamp: Long, val importance: Int)
 
     /**
      * ペイロード読み込み時に前回の未到達中断を確認し、今回の起動試行を記録する。
@@ -95,7 +111,7 @@ internal class RainCrashGuardStore(
             )
         }
 
-        // 前回プロセスが healthy() に到達する前に終了していた場合、時間窓内ならクラッシュとして計上する。
+        // 終了理由を取得できるまでは暫定計上し、時間窓が切り替わっても元の状態に戻せるようにする。
         if (
             state.pending &&
                 state.lastPid > 0 &&
@@ -104,7 +120,16 @@ internal class RainCrashGuardStore(
                 now >= state.lastAttemptTime &&
                 now - state.lastAttemptTime < windowMs
         ) {
-            state = recordCrash(state, crashTime = now, crashedPid = state.lastPid, exitTime = null)
+            state =
+                recordCrash(state, crashTime = now, crashedPid = state.lastPid, exitTime = null)
+                    .copy(
+                        provisionalPid = state.lastPid,
+                        provisionalPrevCrashCount = state.crashCount,
+                        provisionalPrevWindowStart = state.windowStart,
+                        provisionalPrevBlocked = state.blocked,
+                    )
+        } else {
+            state = state.clearProvisional()
         }
 
         val next =
@@ -143,10 +168,11 @@ internal class RainCrashGuardStore(
         previousAttemptTime: Long,
         exitReason: Int?,
         exitTimestamp: Long?,
+        exitImportance: Int? = null,
     ): AttachOutcome {
         var state = readState()
         var changed = false
-        var resetTriggered = false
+        var unblocked = false
 
         if (shouldAutoReset(state, moduleVersion, hostVersion, fingerprint, resetEpoch)) {
             state =
@@ -172,13 +198,31 @@ internal class RainCrashGuardStore(
             changed = true
         }
 
-        // ApplicationExitInfo で確認された前回クラッシュを二重計上せずに反映する。
-        val isCrashReason =
-            exitReason == ApplicationExitInfo.REASON_CRASH ||
-                exitReason == ApplicationExitInfo.REASON_CRASH_NATIVE
-        if (
+        // 暫定計上した PID の終了理由が判明したときだけ、取り消しまたは確定を行う。
+        if (previousPid > 0 && previousPid == state.provisionalPid && exitReason != null) {
+            if (isBenignExit(exitReason, exitImportance)) {
+                unblocked = state.blocked && !state.provisionalPrevBlocked
+                state =
+                    state.copy(
+                        crashCount = state.provisionalPrevCrashCount,
+                        windowStart = state.provisionalPrevWindowStart,
+                        blocked = state.provisionalPrevBlocked,
+                        countedPid = if (state.countedPid == previousPid) -1 else state.countedPid,
+                    )
+                if (unblocked) {
+                    // 暫定ブロックで記録を見送った今回の起動試行を補う。
+                    state = state.copy(pending = true, lastPid = pid, lastAttemptTime = now)
+                }
+            }
+            state = state.clearProvisional()
+            if (exitTimestamp != null && exitTimestamp > state.consumedExitTime) {
+                state = state.copy(consumedExitTime = exitTimestamp)
+            }
+            changed = true
+        } else if (
+            // 安定状態に達した後のクラッシュも、同じ終了を二重計上せずに反映する。
             !state.blocked &&
-                isCrashReason &&
+                isCrashExit(exitReason, exitImportance) &&
                 exitTimestamp != null &&
                 previousPid > 0 &&
                 previousPid != pid &&
@@ -190,7 +234,7 @@ internal class RainCrashGuardStore(
         ) {
             state =
                 recordCrash(
-                    state = state,
+                    state = state.clearProvisional(),
                     crashTime = exitTimestamp,
                     crashedPid = previousPid,
                     exitTime = exitTimestamp,
@@ -215,7 +259,8 @@ internal class RainCrashGuardStore(
         return AttachOutcome(
             allowed = !state.blocked,
             blocked = state.blocked,
-            resetTriggered = resetTriggered,
+            resetTriggered = false,
+            unblocked = unblocked,
         )
     }
 
@@ -250,6 +295,13 @@ internal class RainCrashGuardStore(
                 lastAttemptTime = props.getProperty("last_attempt_time")?.toLongOrNull() ?: 0L,
                 consumedExitTime = props.getProperty("consumed_exit_time")?.toLongOrNull() ?: 0L,
                 countedPid = props.getProperty("counted_pid")?.toIntOrNull() ?: -1,
+                provisionalPid = props.getProperty("provisional_pid")?.toIntOrNull() ?: -1,
+                provisionalPrevCrashCount =
+                    props.getProperty("provisional_prev_crash_count")?.toIntOrNull() ?: 0,
+                provisionalPrevWindowStart =
+                    props.getProperty("provisional_prev_window_start")?.toLongOrNull() ?: 0L,
+                provisionalPrevBlocked =
+                    props.getProperty("provisional_prev_blocked")?.toBoolean() ?: false,
             )
         }.getOrDefault(GuardState())
     }
@@ -314,6 +366,10 @@ internal class RainCrashGuardStore(
                 setProperty("last_attempt_time", state.lastAttemptTime.toString())
                 setProperty("consumed_exit_time", state.consumedExitTime.toString())
                 setProperty("counted_pid", state.countedPid.toString())
+                setProperty("provisional_pid", state.provisionalPid.toString())
+                setProperty("provisional_prev_crash_count", state.provisionalPrevCrashCount.toString())
+                setProperty("provisional_prev_window_start", state.provisionalPrevWindowStart.toString())
+                setProperty("provisional_prev_blocked", state.provisionalPrevBlocked.toString())
             }
         val tmp = File(parent, "${guardFile.name}.tmp")
         FileOutputStream(tmp).use { out ->
@@ -388,8 +444,36 @@ internal class RainCrashGuardStore(
             }
         }
 
-        /** 前回 PID の直近クラッシュ終了理由を ApplicationExitInfo から取得する。 */
-        fun findPreviousExit(context: Context, previousPid: Int): Pair<Int, Long>? {
+        private fun isBackground(importance: Int?): Boolean =
+            importance != null && importance > ActivityManager.RunningAppProcessInfo.IMPORTANCE_VISIBLE
+
+        internal fun isBenignExit(reason: Int?, importance: Int? = null): Boolean =
+            when (reason) {
+                ApplicationExitInfo.REASON_EXIT_SELF,
+                ApplicationExitInfo.REASON_LOW_MEMORY,
+                ApplicationExitInfo.REASON_USER_REQUESTED,
+                ApplicationExitInfo.REASON_USER_STOPPED,
+                ApplicationExitInfo.REASON_DEPENDENCY_DIED,
+                ApplicationExitInfo.REASON_PERMISSION_CHANGE,
+                ApplicationExitInfo.REASON_PACKAGE_STATE_CHANGE,
+                ApplicationExitInfo.REASON_PACKAGE_UPDATED,
+                ApplicationExitInfo.REASON_OTHER,
+                ApplicationExitInfo.REASON_FREEZER,
+                ApplicationExitInfo.REASON_EXCESSIVE_RESOURCE_USAGE -> true
+                ApplicationExitInfo.REASON_ANR -> isBackground(importance)
+                else -> false
+            }
+
+        internal fun isCrashExit(reason: Int?, importance: Int? = null): Boolean =
+            when (reason) {
+                ApplicationExitInfo.REASON_CRASH, ApplicationExitInfo.REASON_CRASH_NATIVE -> true
+                // 重要度が不明な場合も起動中の応答停止を見逃さない。
+                ApplicationExitInfo.REASON_ANR -> !isBackground(importance)
+                else -> false
+            }
+
+        /** 前回 PID の直近の終了情報を ApplicationExitInfo から取得する。 */
+        fun findPreviousExit(context: Context, previousPid: Int): PreviousExit? {
             if (previousPid <= 0 || previousPid == Process.myPid()) return null
             return runCatching {
                 val am = context.getSystemService(ActivityManager::class.java) ?: return null
@@ -397,7 +481,7 @@ internal class RainCrashGuardStore(
                     am.getHistoricalProcessExitReasons(context.packageName, previousPid, 4)
                         .firstOrNull { it.pid == previousPid }
                         ?: return null
-                exit.reason to exit.timestamp
+                PreviousExit(exit.reason, exit.timestamp, exit.importance)
             }.getOrNull()
         }
 
