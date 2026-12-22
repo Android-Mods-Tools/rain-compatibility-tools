@@ -16,7 +16,9 @@ import de.robv.android.xposed.XC_MethodHook
 import de.robv.android.xposed.XposedBridge
 import de.robv.android.xposed.callbacks.XC_LoadPackage
 import dev.ryuya.raincompat.BuildConfig
+import dev.ryuya.xposedkit.InlineDeoptimizer
 import java.lang.reflect.InvocationTargetException
+import java.lang.reflect.Member
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -150,16 +152,18 @@ class RainResourceHook : IXposedHookLoadPackage {
                         "android.app.ContextImpl",
                     ),
                 )
+            val activityThread =
+                Class.forName(
+                    RainPayloadDexBindings.className(
+                        "rain_resource_retry",
+                        "activityThread",
+                        "android.app.ActivityThread",
+                    ),
+                )
             val activity =
                 contextImpl.getDeclaredMethod(
                     "createActivityContext",
-                    Class.forName(
-                        RainPayloadDexBindings.className(
-                            "rain_resource_retry",
-                            "activityThread",
-                            "android.app.ActivityThread",
-                        ),
-                    ),
+                    activityThread,
                     Class.forName(
                         RainPayloadDexBindings.className(
                             "rain_resource_retry",
@@ -203,6 +207,7 @@ class RainResourceHook : IXposedHookLoadPackage {
             check(
                 resources.returnType == Resources::class.java && activity.returnType == contextImpl,
             )
+            deoptimizeLegacyClasses(contextImpl, resources.declaringClass, activityThread)
             handles +=
                 XposedBridge.hookMethod(
                     resources,
@@ -277,6 +282,25 @@ class RainResourceHook : IXposedHookLoadPackage {
         }
     }
 
+    /** 旧ブリッジが対応する場合のみ最適化を解除し、個別の失敗後も残りの処理を続ける。 */
+    private fun deoptimizeLegacyClasses(vararg classes: Class<*>) {
+        runCatching {
+            val deoptimize =
+                XposedBridge::class.java.getDeclaredMethod("deoptimizeMethod", Member::class.java)
+            for (executable in InlineDeoptimizer.classExecutables(*classes)) {
+                runCatching {
+                    if (deoptimize.invoke(null, executable) == false) logDeoptFailure(null)
+                }.onFailure(::logDeoptFailure)
+            }
+        }.onFailure(::logDeoptFailure)
+    }
+
+    private fun logDeoptFailure(error: Throwable?) {
+        if (!deoptFailureLogged.compareAndSet(false, true)) return
+        val reason = (error?.cause ?: error)?.javaClass?.simpleName ?: "returned false"
+        Log.w(TAG, "Legacy deoptimization failed: $reason")
+    }
+
     private fun removeRecoveryHooks() {
         synchronized(recoveryHandles) {
             recoveryHandles.asReversed().forEach { runCatching { it.unhook() } }
@@ -299,6 +323,7 @@ class RainResourceHook : IXposedHookLoadPackage {
     }
 
     companion object {
+        private val deoptFailureLogged = AtomicBoolean(false)
         private const val TARGET = "dev.raincord.app"
         private const val TAG = "RainCompat"
         private const val ACTIVITY_HEALTHY_DELAY_MS = 5_000L

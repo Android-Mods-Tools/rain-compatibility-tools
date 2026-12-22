@@ -1,4 +1,6 @@
 import java.util.Properties
+import org.gradle.api.artifacts.component.ModuleComponentIdentifier
+import org.gradle.api.artifacts.type.ArtifactTypeDefinition
 
 plugins { id("com.android.application") }
 
@@ -98,9 +100,9 @@ android {
 }
 
 dependencies {
-    // Rain embeds LSPatch API 93. The injected payload uses its legacy bridge,
-    // not a second modern Vector runtime. Never package the API implementation.
+    // Rain 内蔵の旧 LSPatch ブリッジを使うため、Xposed API はコンパイル時のみ参照する。
     compileOnly("de.robv.android.xposed:api:82")
+    implementation("dev.ryuya.xposedkit:xposed-runtime-kit:0.1.0")
     implementation("org.luckypray:dexkit:2.3.0")
     implementation("com.google.android.material:material:1.14.0")
     testImplementation("junit:junit:4.13.2")
@@ -186,7 +188,7 @@ val dependencyLicenses =
 
 tasks.named("preBuild").configure { dependsOn(dependencyLicenses) }
 
-// Package only our hook classes. Rain supplies the Xposed bridge and Kotlin runtime.
+// Xposed ブリッジと Kotlin ランタイムは Rain 側のものを使う。
 val payloadJar =
     tasks.register<Jar>("payloadJar") {
         dependsOn("compileReleaseKotlin")
@@ -196,6 +198,26 @@ val payloadJar =
             ),
         ) {
             include("dev/ryuya/raincompat/payload/**")
+        }
+        // 配布形式が AAR のため、AGP が変換したクラス JAR を取得する。
+        val kitClasses =
+            configurations.getByName("releaseCompileClasspath").incoming.artifactView {
+                attributes.attribute(ArtifactTypeDefinition.ARTIFACT_TYPE_ATTRIBUTE, "android-classes-jar")
+                componentFilter {
+                    it is ModuleComponentIdentifier &&
+                        it.group == "dev.ryuya.xposedkit" && it.module == "xposed-runtime-kit"
+                }
+            }.files
+        from(zipTree(kitClasses.elements.map { it.single().asFile })) {
+            include("dev/ryuya/xposedkit/**")
+            // Rain では libxposed や DexKit を使う自動最適化解除とそのキャッシュは不要。
+            exclude(
+                "dev/ryuya/xposedkit/AutoDeoptSession*.class",
+                "dev/ryuya/xposedkit/DexKitDeoptScanner*.class",
+                "dev/ryuya/xposedkit/DeoptCacheStore*.class",
+                "dev/ryuya/xposedkit/CallbackDeoptCacheStore*.class",
+                "dev/ryuya/xposedkit/FileDeoptCacheStore*.class",
+            )
         }
         archiveFileName.set("rain-resource-payload.jar")
         destinationDirectory.set(layout.buildDirectory.dir("payload"))

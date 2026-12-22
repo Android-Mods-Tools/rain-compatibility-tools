@@ -9,6 +9,8 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Process
 import android.util.Log
+import dev.ryuya.xposedkit.CrashGuardPolicy
+import dev.ryuya.xposedkit.CrashGuardState
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
@@ -331,16 +333,31 @@ internal class RainCrashGuardStore(
         crashedPid: Int,
         exitTime: Long?,
     ): GuardState {
-        val inWindow =
-            state.crashCount > 0 &&
-                crashTime >= state.windowStart &&
-                crashTime - state.windowStart <= windowMs
-        val nextCount = if (inWindow) state.crashCount + 1 else 1
-        val nextWindowStart = if (inWindow) state.windowStart else crashTime
-        val nextBlocked = state.blocked || nextCount >= maxCrashes
+        // 終了時刻が今回の起動時刻より前でも照合できるよう、両方の時刻を最初のクラッシュに合わせる。
+        val current =
+            CrashGuardState(
+                moduleVersion = state.moduleVersion,
+                scopeSignature = state.fingerprint,
+                strikes = state.crashCount,
+                disabled = state.blocked,
+                resetEpoch = state.resetEpoch,
+                lastAttemptAtMs = state.windowStart,
+                windowStartAtMs = state.windowStart,
+            )
+        val (_, next) =
+            CrashGuardPolicy.evaluateBegin(
+                current = current,
+                moduleVersion = current.moduleVersion,
+                scopeSignature = current.scopeSignature,
+                resetEpoch = current.resetEpoch,
+                nowMs = crashTime,
+                maxStrikes = maxCrashes,
+                strikeWindowMs = windowMs,
+            )
+        val nextBlocked = state.blocked || next.disabled
         return state.copy(
-            crashCount = nextCount,
-            windowStart = nextWindowStart,
+            crashCount = next.strikes,
+            windowStart = next.windowStartAtMs,
             blocked = nextBlocked,
             countedPid = crashedPid,
             consumedExitTime =
@@ -391,7 +408,7 @@ internal class RainCrashGuardStore(
 
     companion object {
         const val DEFAULT_WINDOW_MS = 120_000L
-        const val DEFAULT_MAX_CRASHES = 3
+        const val DEFAULT_MAX_CRASHES = CrashGuardPolicy.DEFAULT_MAX_STRIKES
         const val GUARD_SUBDIR = "raincompat"
         const val GUARD_FILE_NAME = "crash_guard.properties"
         private const val CONFIG_URI = "content://dev.ryuya.raincompat.config"
