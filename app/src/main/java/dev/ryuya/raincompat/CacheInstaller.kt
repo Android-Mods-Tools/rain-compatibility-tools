@@ -137,20 +137,24 @@ internal class CacheInstaller(private val context: Context) {
     }
 
     private fun root(command: String): String {
-        val resultFile = File(context.cacheDir, "root-result.txt")
-        val process =
-            ProcessBuilder("su", "-M", "-c", command)
-                .redirectErrorStream(true)
-                .redirectOutput(resultFile)
-                .start()
-        if (!process.waitFor(30, TimeUnit.SECONDS)) {
-            process.destroyForcibly()
-            throw IllegalStateException("Root command timed out")
+        val cacheDir = context.cacheDir.apply { mkdirs() }
+        val resultFile = File.createTempFile("root-result-", ".txt", cacheDir)
+        try {
+            val process =
+                ProcessBuilder("su", "-M", "-c", command)
+                    .redirectErrorStream(true)
+                    .redirectOutput(resultFile)
+                    .start()
+            if (!process.waitFor(30, TimeUnit.SECONDS)) {
+                process.destroyForcibly()
+                throw IllegalStateException("Root command timed out")
+            }
+            val output = resultFile.readText().trim()
+            check(process.exitValue() == 0) { "Root operation failed: ${output.take(300)}" }
+            return output
+        } finally {
+            resultFile.delete()
         }
-        val output = resultFile.readText().trim()
-        resultFile.delete()
-        check(process.exitValue() == 0) { "Root operation failed: ${output.take(300)}" }
-        return output
     }
 
     private fun sha256(file: File): String =

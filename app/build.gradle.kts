@@ -28,8 +28,8 @@ android {
         applicationId = "dev.ryuya.raincompat"
         minSdk = 36
         targetSdk = 37
-        versionCode = 19
-        versionName = "0.1.18"
+        versionCode = 20
+        versionName = "0.1.19"
         ndk {
             // 64bit arm64-v8a 専用のため libdexkit.so 等の不要 ABI を除外して APK を軽量化
             abiFilters += "arm64-v8a"
@@ -102,7 +102,7 @@ android {
 dependencies {
     // Rain 内蔵の旧 LSPatch ブリッジを使うため、Xposed API はコンパイル時のみ参照する。
     compileOnly("de.robv.android.xposed:api:82")
-    implementation("dev.ryuya.xposedkit:xposed-runtime-kit:0.1.0")
+    implementation("dev.ryuya.xposedkit:xposed-runtime-kit:0.2.0")
     implementation("org.luckypray:dexkit:2.3.0")
     implementation("com.google.android.material:material:1.14.0")
     testImplementation("junit:junit:4.13.2")
@@ -210,13 +210,16 @@ val payloadJar =
             }.files
         from(zipTree(kitClasses.elements.map { it.single().asFile })) {
             include("dev/ryuya/xposedkit/**")
-            // Rain では libxposed や DexKit を使う自動最適化解除とそのキャッシュは不要。
+            // Rain では自動最適化解除とそのキャッシュ、libxposed 向けのホット更新管理は不要。
             exclude(
                 "dev/ryuya/xposedkit/AutoDeoptSession*.class",
                 "dev/ryuya/xposedkit/DexKitDeoptScanner*.class",
                 "dev/ryuya/xposedkit/DeoptCacheStore*.class",
                 "dev/ryuya/xposedkit/CallbackDeoptCacheStore*.class",
                 "dev/ryuya/xposedkit/FileDeoptCacheStore*.class",
+                "dev/ryuya/xposedkit/HookTransaction*.class",
+                "dev/ryuya/xposedkit/HotReloadGate*.class",
+                "dev/ryuya/xposedkit/PendingOldHooks*.class",
             )
         }
         archiveFileName.set("rain-resource-payload.jar")

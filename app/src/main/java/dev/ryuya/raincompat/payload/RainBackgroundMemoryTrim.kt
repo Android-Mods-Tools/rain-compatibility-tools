@@ -47,6 +47,22 @@ internal object RainNativeHeapPurge {
     private val loadAttempted = AtomicBoolean(false)
     @Volatile private var loaded = false
 
+    internal data class ApkCandidate(val sourceDir: String, val fromVisiblePackage: Boolean)
+
+    /** 更新前のパスが埋め込まれていても、現在のインストール先を優先する。 */
+    internal fun selectApkCandidate(
+        visibleSourceDir: String?,
+        bundledPath: String?,
+        isRegularFile: (String) -> Boolean = { File(it).isFile },
+    ): ApkCandidate? =
+        when {
+            !visibleSourceDir.isNullOrEmpty() && isRegularFile(visibleSourceDir) ->
+                ApkCandidate(visibleSourceDir, fromVisiblePackage = true)
+            !bundledPath.isNullOrEmpty() && isRegularFile(bundledPath) ->
+                ApkCandidate(bundledPath, fromVisiblePackage = false)
+            else -> null
+        }
+
     /** 未使用 Scudo ネイティブヒープの返却を試行し、成功時のみ true を返す。 */
     fun purge(context: Context): Boolean {
         if (!ensureLoaded(context)) return false
@@ -63,19 +79,6 @@ internal object RainNativeHeapPurge {
         if (loaded) return true
         if (!loadAttempted.compareAndSet(false, true)) return loaded
         try {
-            // Android 11+ では Rain から PackageManager / ContentProvider が不可視となるため、
-            // CacheInstaller が 3404327306.apk に記録した APK パスを ClassLoader 経由で読み取り、
-            // getPackageArchiveInfo で署名証明書 SHA-256 を厳格検証してから .so をロードする。
-            val bundledPath =
-                runCatching {
-                    RainNativeHeapPurge::class
-                        .java
-                        .classLoader
-                        ?.getResourceAsStream("assets/raincompat_apk")
-                        ?.bufferedReader()
-                        ?.use { it.readText().trim() }
-                        ?.takeIf { it.isNotEmpty() }
-                }.getOrNull()
             val pm = context.packageManager
             val visibleInfo =
                 runCatching {
@@ -84,10 +87,20 @@ internal object RainNativeHeapPurge {
                         PackageManager.GET_SIGNING_CERTIFICATES,
                     )
                 }.getOrNull()
-            val sourceDir =
-                bundledPath
-                    ?: visibleInfo?.applicationInfo?.sourceDir
+            // Rain から現在のインストール先を参照できない場合に限り、埋め込みパスを使う。
+            val bundledPath =
+                runCatching {
+                    RainNativeHeapPurge::class
+                        .java
+                        .classLoader
+                        ?.getResourceAsStream("assets/raincompat_apk")
+                        ?.bufferedReader()
+                        ?.use { it.readText().trim() }
+                }.getOrNull()
+            val candidate =
+                selectApkCandidate(visibleInfo?.applicationInfo?.sourceDir, bundledPath)
                     ?: throw IllegalStateException("RainCompat APK path unavailable")
+            val sourceDir = candidate.sourceDir
             val apkFile = File(sourceDir)
             check(
                 sourceDir.startsWith("/data/app/") &&
@@ -97,14 +110,18 @@ internal object RainNativeHeapPurge {
             ) {
                 "Unexpected RainCompat APK path"
             }
+            // 埋め込みパスを選んだ場合は、ロードする APK 自体の署名を検証する。
             val pkgInfo =
-                visibleInfo
-                    ?: checkNotNull(
+                if (candidate.fromVisiblePackage) {
+                    checkNotNull(visibleInfo)
+                } else {
+                    checkNotNull(
                         pm.getPackageArchiveInfo(
                             sourceDir,
                             PackageManager.GET_SIGNING_CERTIFICATES,
                         ),
                     )
+                }
             val certificate = checkNotNull(pkgInfo.signingInfo?.apkContentsSigners?.singleOrNull())
             val digest =
                 MessageDigest.getInstance("SHA-256")
@@ -113,7 +130,8 @@ internal object RainNativeHeapPurge {
             check(digest == SIGNER_SHA256) { "Unexpected RainCompat APK signer" }
 
             val fileName = "lib$LIB_NAME.so"
-            val libDir = visibleInfo?.applicationInfo?.nativeLibraryDir
+            val libDir =
+                if (candidate.fromVisiblePackage) pkgInfo.applicationInfo?.nativeLibraryDir else null
             val extracted = libDir?.let { File(it, fileName) }
             if (extracted != null && extracted.isFile) {
                 System.load(extracted.absolutePath)

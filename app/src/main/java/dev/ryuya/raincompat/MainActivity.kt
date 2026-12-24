@@ -57,8 +57,10 @@ class MainActivity : AppCompatActivity() {
                     }
                         .exceptionOrNull()
                     runOnUiThread {
+                        if (isFinishing || isDestroyed) return@runOnUiThread
                         isEnabled = true
                         isChecked = settings.getBoolean("enabled", false)
+                        refreshStateLabel()
                         if (error != null)
                             MaterialAlertDialogBuilder(this@MainActivity)
                                 .setTitle(R.string.operation_failed)
@@ -120,6 +122,7 @@ class MainActivity : AppCompatActivity() {
                         .joinToString("\n\n")
                 }
                 runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
                     val dialog = MaterialAlertDialogBuilder(this).setTitle(R.string.status_title)
                     val padding = (24 * resources.displayMetrics.density).toInt()
                     val body = ScrollView(dialog.context).apply {
@@ -140,6 +143,7 @@ class MainActivity : AppCompatActivity() {
             worker.execute {
                 resetCrashGuardState()
                 runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
                     button.isEnabled = true
                     refreshStateLabel()
                     MaterialAlertDialogBuilder(this@MainActivity)

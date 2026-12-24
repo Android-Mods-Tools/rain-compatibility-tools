@@ -10,16 +10,59 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.Process
+import android.os.SystemClock
 import android.util.Log
 import de.robv.android.xposed.IXposedHookLoadPackage
 import de.robv.android.xposed.XC_MethodHook
 import de.robv.android.xposed.XposedBridge
 import de.robv.android.xposed.callbacks.XC_LoadPackage
 import dev.ryuya.raincompat.BuildConfig
+import dev.ryuya.xposedkit.CancelHandle
 import dev.ryuya.xposedkit.InlineDeoptimizer
+import dev.ryuya.xposedkit.ProcessGuards
 import java.lang.reflect.InvocationTargetException
 import java.lang.reflect.Member
 import java.util.concurrent.atomic.AtomicBoolean
+
+/** 最も早い予約だけを保持し、起動の安定を記録できた時点で予約を終了する。 */
+internal class HealthyMarkScheduler(
+    private val clock: () -> Long = SystemClock::elapsedRealtime,
+    private val postDelayed: (Runnable, Long) -> Unit,
+    private val removeCallbacks: (Runnable) -> Unit,
+) {
+    private var completed = false
+    private var pendingRunnable: Runnable? = null
+    private var scheduledAtMs = 0L
+
+    @Synchronized
+    fun schedule(delayMs: Long, action: () -> Boolean) {
+        if (completed) return
+        val targetAtMs = clock() + delayMs
+        if (pendingRunnable != null && targetAtMs >= scheduledAtMs) return
+
+        pendingRunnable?.let(removeCallbacks)
+        val task =
+            object : Runnable {
+                override fun run() {
+                    synchronized(this@HealthyMarkScheduler) {
+                        // キューから取り出された直後に取り消された古い予約も無視する。
+                        if (pendingRunnable !== this || completed) return
+                        pendingRunnable = null
+                        completed = action()
+                    }
+                }
+            }
+        pendingRunnable = task
+        scheduledAtMs = targetAtMs
+        postDelayed(task, delayMs)
+    }
+
+    @Synchronized
+    fun cancel() {
+        pendingRunnable?.let(removeCallbacks)
+        pendingRunnable = null
+    }
+}
 
 /**
  * Rain 内蔵の既存 LSPatch 上で動作するペイロードエントリポイント。
@@ -28,16 +71,28 @@ import java.util.concurrent.atomic.AtomicBoolean
 class RainResourceHook : IXposedHookLoadPackage {
     private val creatingActivity = ThreadLocal<Boolean>()
     private var firstActivity = true
-    private val recoveryHandles = mutableListOf<XC_MethodHook.Unhook>()
+    private val recoveryCleanups = mutableListOf<CancelHandle>()
     private val recoveryInstalled = AtomicBoolean(false)
-    private val healthyScheduled = AtomicBoolean(false)
+    private val healthyScheduler by lazy {
+        val handler = Handler(Looper.getMainLooper())
+        HealthyMarkScheduler(
+            postDelayed = { task, delayMs -> handler.postDelayed(task, delayMs) },
+            removeCallbacks = handler::removeCallbacks,
+        )
+    }
     @Volatile private var guardStore: RainCrashGuardStore? = null
     @Volatile private var guardBlocked = false
 
     override fun handleLoadPackage(param: XC_LoadPackage.LoadPackageParam) {
         if (
             param.packageName != TARGET ||
-                param.processName != TARGET ||
+                !ProcessGuards.isEligibleAppProcess(
+                    packageName = param.packageName,
+                    processName = param.processName,
+                    // LSPatch の実装によって異なる isFirstApplication には依存しない。
+                    isFirstPackage = true,
+                    requireMainProcess = true,
+                ) ||
                 Build.VERSION.SDK_INT < 36
         )
             return
@@ -111,9 +166,7 @@ class RainResourceHook : IXposedHookLoadPackage {
                         if (outcome?.resetTriggered == true || outcome?.unblocked == true) {
                             if (outcome.resetTriggered) Diagnostics.event("crash_guard_reset")
                             guardBlocked = false
-                            if (!recoveryInstalled.get()) {
-                                installRecoveryHooks()
-                            }
+                            installRecoveryHooks()
                         }
 
                         if (outcome?.blocked == true || guardBlocked) {
@@ -140,9 +193,10 @@ class RainResourceHook : IXposedHookLoadPackage {
         }
     }
 
+    @Synchronized
     private fun installRecoveryHooks() {
         if (!recoveryInstalled.compareAndSet(false, true)) return
-        val handles = mutableListOf<XC_MethodHook.Unhook>()
+        val cleanups = mutableListOf<CancelHandle>()
         try {
             val contextImpl =
                 Class.forName(
@@ -208,7 +262,7 @@ class RainResourceHook : IXposedHookLoadPackage {
                 resources.returnType == Resources::class.java && activity.returnType == contextImpl,
             )
             deoptimizeLegacyClasses(contextImpl, resources.declaringClass, activityThread)
-            handles +=
+            val resourcesHook =
                 XposedBridge.hookMethod(
                     resources,
                     object : XC_MethodHook() {
@@ -243,7 +297,8 @@ class RainResourceHook : IXposedHookLoadPackage {
                         }
                     },
                 )
-            handles +=
+            cleanups.add(CancelHandle { resourcesHook.unhook() })
+            val activityHook =
                 XposedBridge.hookMethod(
                     activity,
                     object : XC_MethodHook() {
@@ -274,9 +329,10 @@ class RainResourceHook : IXposedHookLoadPackage {
                         }
                     },
                 )
-            synchronized(recoveryHandles) { recoveryHandles.addAll(handles) }
+            cleanups.add(CancelHandle { activityHook.unhook() })
+            recoveryCleanups.addAll(cleanups)
         } catch (error: Throwable) {
-            handles.asReversed().forEach { it.unhook() }
+            cleanups.asReversed().forEach { runCatching { it.cancel() } }
             recoveryInstalled.set(false)
             Log.e(TAG, "Unsupported framework; partial hooks removed", error)
         }
@@ -301,25 +357,21 @@ class RainResourceHook : IXposedHookLoadPackage {
         Log.w(TAG, "Legacy deoptimization failed: $reason")
     }
 
+    @Synchronized
     private fun removeRecoveryHooks() {
-        synchronized(recoveryHandles) {
-            recoveryHandles.asReversed().forEach { runCatching { it.unhook() } }
-            recoveryHandles.clear()
-        }
+        recoveryCleanups.asReversed().forEach { runCatching { it.cancel() } }
+        recoveryCleanups.clear()
         recoveryInstalled.set(false)
+        healthyScheduler.cancel()
     }
 
     /** 起動直後の安定動作を確認した後にのみ healthy() を記録する。 */
     private fun scheduleHealthyMark(pid: Int, delayMs: Long) {
-        if (!healthyScheduled.compareAndSet(false, true)) return
-        Handler(Looper.getMainLooper()).postDelayed(
-            {
-                if (!guardBlocked) {
-                    runCatching { guardStore?.markHealthy(pid) }
-                }
-            },
-            delayMs,
-        )
+        healthyScheduler.schedule(delayMs) {
+            if (guardBlocked) return@schedule false
+            val store = guardStore ?: return@schedule false
+            runCatching { store.markHealthy(pid) }.isSuccess
+        }
     }
 
     companion object {
