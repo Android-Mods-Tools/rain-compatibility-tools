@@ -1,4 +1,5 @@
 import java.util.Properties
+import java.util.zip.GZIPOutputStream
 import org.gradle.api.artifacts.component.ModuleComponentIdentifier
 import org.gradle.api.artifacts.type.ArtifactTypeDefinition
 
@@ -28,8 +29,8 @@ android {
         applicationId = "dev.ryuya.raincompat"
         minSdk = 36
         targetSdk = 37
-        versionCode = 21
-        versionName = "0.1.20"
+        versionCode = 22
+        versionName = "0.1.21"
         ndk {
             // 64bit arm64-v8a 専用のため libdexkit.so 等の不要 ABI を除外して APK を軽量化
             abiFilters += "arm64-v8a"
@@ -43,6 +44,8 @@ android {
     androidResources {
         // 対応ロケール（英語・日本語）のみ保持し依存ライブラリの不要翻訳を除外
         localeFilters += listOf("en", "ja")
+        // AAPT2 による .gz の自動展開を避け、GZIP 済みのペイロードを再圧縮せず格納する。
+        noCompress += "gzbin"
     }
     dependenciesInfo {
         // Play ストア向け依存メタデータを APK / Bundle に含めない
@@ -102,10 +105,11 @@ android {
 dependencies {
     // Rain 内蔵の旧 LSPatch ブリッジを使うため、Xposed API はコンパイル時のみ参照する。
     compileOnly("de.robv.android.xposed:api:82")
-    implementation("dev.ryuya.xposedkit:xposed-runtime-kit:0.2.1")
+    implementation("dev.ryuya.xposedkit:xposed-runtime-kit:0.2.2")
     implementation("org.luckypray:dexkit:2.3.1")
     implementation("com.google.android.material:material:1.14.0")
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20250517")
 }
 
 val exportRuntimeComponents =
@@ -159,14 +163,9 @@ val dependencyLicenses =
                 "Review dependency licenses: missing=${actual-licensed}; obsolete=${licensed-actual}"
             }
             val out = generatedLicenses.get().asFile
-            out.mkdirs()
-            rootProject.file("LICENSE").copyTo(out.resolve("APP_LICENSE.txt"), true)
-            rootProject
-                .file("third_party/Apache-2.0.txt")
-                .copyTo(out.resolve("Apache-2.0.txt"), true)
-            rootProject
-                .file("third_party/KOTLIN-2.5.0.txt")
-                .copyTo(out.resolve("KOTLIN-LICENSE.txt"), true)
+            // 専用生成先に旧版の個別ライセンスを残さない。
+            check(out.deleteRecursively() && out.mkdirs())
+            rootProject.file("LICENSE").copyTo(out.resolve("APP_LICENSE.txt"))
             val notices = buildString {
                 append(
                     "Bundled runtime dependencies (including transitive dependencies), plus compile-only Xposed API.\n\n",
@@ -209,24 +208,21 @@ val payloadJar =
                 }
             }.files
         from(zipTree(kitClasses.elements.map { it.single().asFile })) {
-            include("dev/ryuya/xposedkit/**")
-            // Rain では自動最適化解除とそのキャッシュ、libxposed 向けのホット更新管理は不要。
-            exclude(
-                "dev/ryuya/xposedkit/AutoDeoptSession*.class",
-                "dev/ryuya/xposedkit/DexKitDeoptScanner*.class",
-                "dev/ryuya/xposedkit/DeoptCacheStore*.class",
-                "dev/ryuya/xposedkit/CallbackDeoptCacheStore*.class",
-                "dev/ryuya/xposedkit/FileDeoptCacheStore*.class",
-                "dev/ryuya/xposedkit/HookTransaction*.class",
-                "dev/ryuya/xposedkit/HotReloadGate*.class",
-                "dev/ryuya/xposedkit/PendingOldHooks*.class",
-            )
+            // 0.2.2 の実参照に限定する。キャンセル用の匿名実装と記述子の補助クラスも含める。
+            for (name in listOf(
+                "CancelHandle", "VerifiableCancelHandle", "ProcessGuards",
+                "CrashGuardPolicy", "CrashGuardState", "InlineDeoptimizer",
+                "MethodDescriptor", "MethodDescriptorsKt",
+            )) {
+                include("dev/ryuya/xposedkit/$name.class", "dev/ryuya/xposedkit/$name\$*.class")
+            }
         }
         archiveFileName.set("rain-resource-payload.jar")
         destinationDirectory.set(layout.buildDirectory.dir("payload"))
     }
 
 abstract class DexPayloadTask : JavaExec() {
+    @get:org.gradle.api.tasks.OutputDirectory abstract val rawDirectory: DirectoryProperty
     @get:org.gradle.api.tasks.OutputDirectory abstract val outputDirectory: DirectoryProperty
 }
 
@@ -234,13 +230,14 @@ val dexPayload =
     tasks.register<DexPayloadTask>("dexPayload") {
         dependsOn(payloadJar)
         inputs.file(payloadJar.flatMap { it.archiveFile })
+        rawDirectory.set(layout.buildDirectory.dir("payload/dex"))
         outputDirectory.set(layout.buildDirectory.dir("generated/payloadAssets"))
         mainClass.set("com.android.tools.r8.D8")
         doFirst {
             val sdk = androidComponents.sdkComponents.sdkDirectory.get().asFile
             classpath = files(sdk.resolve("build-tools/37.0.0/lib/d8.jar"))
-            val output = outputDirectory.get().asFile
-            output.mkdirs()
+            val output = rawDirectory.get().asFile
+            check(output.deleteRecursively() && output.mkdirs())
             args(
                 "--release",
                 "--min-api",
@@ -252,8 +249,18 @@ val dexPayload =
                 payloadJar.get().archiveFile.get().asFile,
             )
         }
+        doLast {
+            val dex = rawDirectory.get().asFile.listFiles()?.single()
+            check(dex != null && dex.name == "classes.dex" && dex.length() > 0)
+            val assets = outputDirectory.get().asFile
+            check(assets.deleteRecursively() && assets.mkdirs())
+            GZIPOutputStream(assets.resolve("classes.dex.gzbin").outputStream()).use { gzip ->
+                dex.inputStream().use { it.copyTo(gzip) }
+            }
+        }
     }
 
-androidComponents.onVariants(androidComponents.selector().withBuildType("release")) { variant ->
+// 両ビルドで同じ未縮小のペイロードを共有し、アプリ本体の縮小処理とは独立させる。
+androidComponents.onVariants { variant ->
     variant.sources.assets?.addGeneratedSourceDirectory(dexPayload, DexPayloadTask::outputDirectory)
 }

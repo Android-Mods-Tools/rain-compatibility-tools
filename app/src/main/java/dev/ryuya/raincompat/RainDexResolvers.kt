@@ -25,7 +25,7 @@ internal object RainDexResolvers {
     private const val STATE_READY = "ready"
     private const val STATE_MISSING = "missing"
 
-    val ALL_FEATURES = setOf(FEATURE_RESOURCE_RETRY, FEATURE_BG_MEMORY_TRIM)
+    private val ALL_FEATURES = setOf(FEATURE_RESOURCE_RETRY, FEATURE_BG_MEMORY_TRIM)
 
     @Volatile private var nativeLoaded = false
 
@@ -97,33 +97,6 @@ internal object RainDexResolvers {
         return bindings.takeIf { ready }
     }
 
-    /** 指定機能の DexKit 解決結果をキャッシュまたは新規解析から取得する。 */
-    @Synchronized
-    fun resolveFeature(context: Context, feature: String): Map<String, String>? {
-        val jar = File(FRAMEWORK_JAR).takeIf { it.isFile && it.canRead() } ?: return null
-        val key = buildKey(feature, jar)
-        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        return resolveWithCache(
-            key = key,
-            readRaw = { prefs.getString(it, null) },
-            writeRaw = { cacheKey, encoded ->
-                saveEncodedEntry(prefs, cacheKey, encoded)
-            },
-            scan = {
-                ensureNativeLoaded()
-                DexKitBridge.create(jar.path).use { bridge ->
-                    bridge.setThreadNum(2)
-                    scanFeature(feature, bridge)
-                }
-            },
-            onFailure = { error ->
-                Log.w(TAG, "DEXKIT_FAILED feature=$feature ${error.javaClass.simpleName}: ${error.message}")
-            },
-        )?.also { resolved ->
-            Log.i(TAG, "DEXKIT_RESOLVED feature=$feature bindings=${resolved.size}")
-        }
-    }
-
     /** ペイロード埋め込み用に全機能の DexKit 解決結果を生成し Properties 文字列で返す。 */
     @Synchronized
     fun buildPayloadProperties(context: Context): String {
@@ -178,7 +151,7 @@ internal object RainDexResolvers {
             }
         }
         val writer = StringWriter()
-        props.store(writer, "RainCompat DexKit Bindings")
+        props.store(writer, "RainCompat の DexKit 解決結果")
         return writer.toString()
     }
 
@@ -235,7 +208,6 @@ internal object RainDexResolvers {
         val windowManagerGlobal = bridge.findClass {
             searchPackages("android.view")
             matcher {
-                fields { add { name = "mViews" } }
                 methods {
                     add { name = "getInstance"; paramCount = 0 }
                     add { name = "trimMemory"; paramTypes("int") }

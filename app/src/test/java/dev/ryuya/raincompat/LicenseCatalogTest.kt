@@ -1,7 +1,10 @@
 package dev.ryuya.raincompat
 
 import java.io.File
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.TimeUnit
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -39,5 +42,24 @@ class LicenseCatalogTest {
         assertTrue(item.matches("EXAMPLE"))
         assertTrue(item.matches("apache"))
         assertTrue(!item.matches("text"))
+    }
+
+    @Test
+    fun loadingReusesParsedEntriesAndReadsOnlyTwoAssetsOffCallerThread() {
+        val caller = Thread.currentThread()
+        val paths = mutableListOf<String>()
+        fun load(): List<LicenseEntry> {
+            val ready = CompletableFuture<Result<List<LicenseEntry>>>()
+            LicenseCatalog.load("ライセンス試験", { path ->
+                check(Thread.currentThread() !== caller)
+                paths.add(path)
+                read(path)
+            }) { ready.complete(it) }
+            return ready.get(5, TimeUnit.SECONDS).getOrThrow()
+        }
+        val entries = load()
+        assertSame(entries, load())
+        assertEquals(listOf("THIRD_PARTY_NOTICES.txt", "APP_LICENSE.txt"), paths)
+        assertEquals("0.2.2", entries.single { it.title == "xposed-runtime-kit" }.version)
     }
 }

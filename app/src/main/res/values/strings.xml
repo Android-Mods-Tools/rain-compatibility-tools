@@ -42,4 +42,14 @@
   <string name="config_off">Off · not configured</string>
   <string name="guard_reset">Reset crash guard</string>
   <string name="guard_reset_done">Crash guard reset. Applies on Rain’s next natural start.</string>
+  <string name="status_profile_unsupported">Available only in the main profile</string>
+  <string name="guard_reset_failed">Couldn’t reset the crash guard</string>
+  <string name="guard_reset_pending">Reset requested. Root deletion was not confirmed. The guard will reset when Rain reads the request at startup.</string>
+  <string name="sync_failed">Couldn’t update recovery automatically</string>
+  <string name="retry">Retry</string>
+  <string name="event_retry_threw">Resource retry threw an exception</string>
+  <string name="event_retry_internal_error">Internal recovery error</string>
+  <string name="event_bg_memory_trim_partial">Some background memory was trimmed</string>
+  <string name="event_bg_memory_trim_unsupported">Background memory trimming is unavailable</string>
+  <string name="event_bg_memory_trim_failed">Background memory trimming failed</string>
 </resources>

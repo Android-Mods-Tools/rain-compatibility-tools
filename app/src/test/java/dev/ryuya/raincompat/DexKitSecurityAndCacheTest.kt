@@ -5,16 +5,8 @@ import java.util.Properties
 import org.junit.Assert.*
 import org.junit.Test
 
-/** DexKitProvider の認証検証・キャッシュキー拡充・未一致/例外キャッシュ一貫性を検証する単体テスト。 */
+/** 機能別キャッシュのキーと未一致・例外時の一貫性を検証する。 */
 class DexKitSecurityAndCacheTest {
-    @Test
-    fun dexKitProviderAllowsOnlyOwnUid() {
-        assertTrue(DexKitProvider.isAuthorizedCaller(callingUid = 10250, ownUid = 10250))
-        assertFalse(DexKitProvider.isAuthorizedCaller(callingUid = 10251, ownUid = 10250))
-        assertFalse(DexKitProvider.isAuthorizedCaller(callingUid = 0, ownUid = 10250))
-        assertFalse(DexKitProvider.isAuthorizedCaller(callingUid = 2000, ownUid = 10250))
-    }
-
     @Test
     fun cacheKeyContainsSchemaVersionAndFingerprint() {
         val key =

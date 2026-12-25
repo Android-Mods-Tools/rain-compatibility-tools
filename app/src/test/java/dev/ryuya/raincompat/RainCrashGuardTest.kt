@@ -143,6 +143,13 @@ class RainCrashGuardTest {
             store.beginAttempt(now = 5_000L, pid = 305, moduleVersion = 14, fingerprint = "fp1", hostVersion = 500L)
         assertTrue(afterModuleUpdate.allowed)
         assertTrue(afterModuleUpdate.resetTriggered)
+        assertEquals(-1, afterModuleUpdate.previousPid)
+        assertEquals(0L, afterModuleUpdate.previousAttemptTime)
+        store.reconcileAttached(
+            5_100L, 305, 14, 500L, "fp1", 0L, afterModuleUpdate.previousPid,
+            afterModuleUpdate.previousAttemptTime, ApplicationExitInfo.REASON_CRASH, 4_500L,
+        )
+        assertEquals(0, store.readState().crashCount)
 
         // 2. OS OTA (Build.FINGERPRINT) 変化で自動解除
         file.delete()
@@ -151,6 +158,8 @@ class RainCrashGuardTest {
             store.beginAttempt(now = 5_000L, pid = 306, moduleVersion = 13, fingerprint = "fp2", hostVersion = 500L)
         assertTrue(afterOta.allowed)
         assertTrue(afterOta.resetTriggered)
+        assertEquals(-1, afterOta.previousPid)
+        assertEquals(0L, afterOta.previousAttemptTime)
 
         // 3. Rain バージョン変化で attach 時に自動解除
         file.delete()
@@ -246,6 +255,8 @@ class RainCrashGuardTest {
                 ApplicationExitInfo.REASON_FREEZER,
                 ApplicationExitInfo.REASON_USER_REQUESTED,
                 ApplicationExitInfo.REASON_LOW_MEMORY,
+                ApplicationExitInfo.REASON_MEMORY_LIMITER,
+                ApplicationExitInfo.REASON_ANOMALY,
                 ApplicationExitInfo.REASON_EXIT_SELF,
                 ApplicationExitInfo.REASON_USER_STOPPED,
                 ApplicationExitInfo.REASON_DEPENDENCY_DIED,
@@ -423,5 +434,59 @@ class RainCrashGuardTest {
         assertProvisionalCleared(confirmed)
         store.attach(2, attempt, ApplicationExitInfo.REASON_CRASH)
         assertEquals(confirmed, store.readState())
+    }
+
+    @Test
+    fun actualThirdCrashInsideWindowBlocksEvenWhenNextLaunchIsLate() = withGuardFile { file ->
+        val store = RainCrashGuardStore(file, windowMs = 2_400L)
+        store.start(1)
+        store.attach(2, store.start(2), ApplicationExitInfo.REASON_CRASH)
+        store.attach(3, store.start(3), ApplicationExitInfo.REASON_CRASH)
+        val provisional = store.start(4)
+        assertTrue(provisional.allowed)
+        assertEquals(4_000L, store.readState().windowStart)
+        val reopened = RainCrashGuardStore(file, windowMs = 2_400L)
+        assertTrue(reopened.attach(4, provisional, ApplicationExitInfo.REASON_CRASH).blocked)
+        val state = reopened.readState()
+        assertEquals(1_500L, state.windowStart)
+        assertEquals(3, state.crashCount)
+        assertEquals(3_500L, state.consumedExitTime)
+        assertFalse(state.pending)
+        assertProvisionalCleared(state)
+    }
+
+    @Test
+    fun delayedRestartCannotMoveFirstCrashIntoLaterTwoMinuteWindow() = withGuardFile { file ->
+        val store = RainCrashGuardStore(file)
+        store.start(1)
+        fun launch(pid: Int, startTime: Long, exitTime: Long) {
+            val attempt = store.beginAttempt(startTime, pid, 18, "fp1")
+            val result = store.reconcileAttached(
+                startTime + 50L, pid, 18, 500L, "fp1", 0L,
+                attempt.previousPid, attempt.previousAttemptTime,
+                ApplicationExitInfo.REASON_CRASH, exitTime,
+            )
+            assertTrue(result.allowed)
+        }
+        launch(2, 50_000L, 1_500L)
+        launch(3, 110_000L, 51_000L)
+        launch(4, 132_000L, 131_000L)
+        assertEquals(1, store.readState().crashCount)
+        assertEquals(131_000L, store.readState().windowStart)
+    }
+
+    @Test
+    fun stalePidHistoryAndFutureExitsCannotUndoProvisionalCrash() = withGuardFile { file ->
+        val store = RainCrashGuardStore(file)
+        store.start(1)
+        val attempt = store.start(2)
+        val before = store.readState().copy(hostVersion = 500L)
+        for (timestamp in listOf(999L, 3_000L)) {
+            store.attach(2, attempt, ApplicationExitInfo.REASON_OTHER, timestamp = timestamp)
+            assertEquals(before, store.readState())
+        }
+        assertFalse(store.markHealthy(1))
+        assertTrue(store.markHealthy(2))
+        assertFalse(store.markHealthy(2))
     }
 }

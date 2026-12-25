@@ -19,7 +19,7 @@ Install or update the signed APK from [GitHub Releases](https://github.com/Andro
 2. Open Rain Compatibility Tools and turn on **Recover missing resources**. Grant root access when prompted.
 3. Recovery takes effect the next time Rain starts naturally. You do not need to force-stop Rain or reboot the device.
 
-**After updating Rain Compatibility Tools**, open it once. If recovery is on and the installed hooks are from an older version, the app attempts to apply the latest hooks.
+**After updating Rain Compatibility Tools**, open it once. If recovery is on and the installed hooks are from an older version, the app attempts to apply the latest hooks. If this fails, tap **Retry** or reopen the app.
 
 **Before uninstalling Rain Compatibility Tools**, turn recovery off or clear Rain’s cache. Turning recovery off restores the original module cache from the installed Rain APK. Restoration also takes effect the next time Rain starts naturally.
 
@@ -29,7 +29,7 @@ Clearing Rain’s cache removes the recovery hooks. To keep using them, open Rai
 
 If Rain Compatibility Tools detects **three Rain startup crashes within two minutes**, it automatically pauses its resource recovery and memory trim hooks so Rain can start without them.
 
-- **Reset crash protection manually** — When the main screen shows **Paused by crash guard**, tap **Reset crash guard**. The reset takes effect the next time Rain starts naturally.
+- **Reset crash protection manually** — When the main screen shows **Paused by crash guard**, tap **Reset crash guard**. The reset takes effect the next time Rain starts naturally. If only the reset request was saved, the paused status remains until Rain reads the request.
 - **Automatic reset** — The hooks also resume when the app detects an update to its module or to Rain, or a change in the OS build fingerprint (`Build.FINGERPRINT`).
 
 ## Scope of recovery and memory trimming

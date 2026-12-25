@@ -12,6 +12,7 @@ class HealthyMarkSchedulerTest {
     private val removed = mutableListOf<Runnable>()
     private val scheduler =
         HealthyMarkScheduler(
+            worker = java.util.concurrent.Executor { it.run() },
             clock = { nowMs },
             postDelayed = { task, delayMs -> pending[task] = nowMs + delayMs },
             removeCallbacks = { task ->
@@ -98,5 +99,32 @@ class HealthyMarkSchedulerTest {
 
         scheduler.schedule(10_000L) { true }
         runNext()
+    }
+
+    @Test
+    fun timerOnlyDispatchesAndCancelledWorkCannotMarkHealthy() {
+        val queued = mutableListOf<Runnable>()
+        val deferred = HealthyMarkScheduler(
+            clock = { nowMs },
+            worker = java.util.concurrent.Executor { queued.add(it) },
+            postDelayed = { task, delay -> pending[task] = nowMs + delay },
+            removeCallbacks = { pending.remove(it) },
+        )
+        var calls = 0
+        deferred.schedule(10L) { ++calls > 0 }
+        runNext()
+        assertEquals(0, calls)
+        deferred.cancel()
+        queued.removeAt(0).run()
+        assertEquals(0, calls)
+        deferred.schedule(10L) { calls++; false }
+        runNext()
+        queued.removeAt(0).run()
+        deferred.schedule(10L) { calls++; true }
+        runNext()
+        queued.removeAt(0).run()
+        deferred.schedule(10L) { error("保存済み") }
+        assertEquals(2, calls)
+        assertTrue(pending.isEmpty())
     }
 }

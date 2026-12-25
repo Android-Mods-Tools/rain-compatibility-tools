@@ -1,10 +1,15 @@
 package dev.ryuya.raincompat
 
 import android.content.Context
+import android.content.SharedPreferences
 import android.os.Build
 import java.io.File
+import java.io.InputStream
+import java.io.OutputStream
+import java.nio.file.Files
 import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
+import java.util.zip.GZIPInputStream
 import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
 import java.util.zip.ZipOutputStream
@@ -12,24 +17,41 @@ import java.util.zip.ZipOutputStream
 /**
  * 展開済み LSPatch モジュールキャッシュのみを差し替える。インストール済み Rain APK やアカウントデータは変更しない。
  */
-internal class CacheInstaller(private val context: Context) {
-    private val settings = context.getSharedPreferences("settings", 0)
+internal class CacheInstaller(context: Context) {
+    private val app = context.applicationContext
+    private val settings = app.getSharedPreferences("settings", 0)
+    private val journal = CacheJournal(settings)
 
-    fun apply(enabled: Boolean) {
-        check(Build.VERSION.SDK_INT >= 36 && android.os.Process.myUid() < 100000) {
-            "Android 16 or newer in the main profile required"
+    private fun requireMainProfile() {
+        check(isSupportedProfile()) { "Android 16 or newer in the main profile required" }
+    }
+
+    fun apply(enabled: Boolean) = updateCache(enabled)
+
+    /** 更新時に中断した置換を先に照合し、必要な場合だけペイロードを更新する。 */
+    fun synchronizePayload() = updateCache(null)
+
+    private fun updateCache(requested: Boolean?) = synchronized(operationLock) {
+        requireMainProfile()
+        val work = Files.createTempDirectory(app.cacheDir.toPath(), "raincompat-").toFile()
+        try {
+            updateCache(requested, work)
+        } finally {
+            work.deleteRecursively()
         }
-        val info = context.packageManager.getPackageInfo(TARGET, 0)
-        val source = File(requireNotNull(info.applicationInfo).sourceDir)
+    }
+
+    private fun updateCache(requested: Boolean?, work: File) {
+        val info = requireNotNull(app.packageManager.getPackageInfo(TARGET, 0).applicationInfo)
+        check(info.uid in 10000..19999) { "Main-profile Rain UID required" }
+        val source = File(info.sourceDir)
         val sourceHash = sha256(source)
-        val work = File(context.filesDir, "payload").apply { mkdirs() }
         val original = File(work, "original-module.apk")
         val entryCrc =
             ZipFile(source).use { apk ->
-                val entry =
-                    requireNotNull(apk.getEntry(EMBEDDED_MODULE_ENTRY)) {
-                        "Embedded Rain LSPatch module not found"
-                    }
+                val entry = requireNotNull(apk.getEntry(EMBEDDED_MODULE_ENTRY)) {
+                    "Embedded Rain LSPatch module not found"
+                }
                 check(entry.crc >= 0L) { "Embedded Rain module CRC unavailable" }
                 apk.getInputStream(entry).use { input ->
                     original.outputStream().use { input.copyTo(it) }
@@ -38,48 +60,42 @@ internal class CacheInstaller(private val context: Context) {
             }
         val originalSha = sha256(original)
         val cachePath = buildCachePath(entryCrc)
-        val targetUid = requireNotNull(info.applicationInfo).uid
-        check(targetUid in 10000..19999) { "Main-profile Rain UID required" }
         val ownership = root("stat -c '%u:%g' ${quote(cachePath)}")
         check(
             ownership.matches(Regex("[0-9]+:[0-9]+")) &&
-                ownership.substringBefore(':').toInt() == targetUid,
-        ) {
-            "Unexpected cache owner; left unchanged"
-        }
+                ownership.substringBefore(':').toInt() == info.uid,
+        ) { "Unexpected cache owner; left unchanged" }
+
         val previous = root("sha256sum ${quote(cachePath)}").substringBefore(' ')
-        val ownPrevious = settings.getString("installed_sha", null)
-        check(previous == originalSha || previous == ownPrevious) {
-            "Unknown cache contents; left unchanged"
-        }
+        journal.reconcile(cachePath, originalSha, previous)
+        if (requested == null && !needsSync(settings)) return
+        val enabled = requested ?: true
         val output = if (enabled) patch(original, work) else original
         val expected = sha256(output)
-        // Rain を再起動せずに展開済みモジュールを原子的に置換する。
-        // LSPatch は既存 DEX をメモリへ読み込み済みのため、次回通常起動時から反映される。
-        root(
-            """
-            set -eu
-            test "${'$'}(sha256sum ${quote(source.path)} | cut -d ' ' -f 1)" = ${quote(sourceHash)}
-            test "${'$'}(sha256sum ${quote(cachePath)} | cut -d ' ' -f 1)" = ${quote(previous)}
-            cp ${quote(output.path)} ${quote("$cachePath.raincompat-new")}
-            chown $ownership ${quote("$cachePath.raincompat-new")}
-            chmod 600 ${quote("$cachePath.raincompat-new")}
-            restorecon ${quote("$cachePath.raincompat-new")}
-            test "${'$'}(sha256sum ${quote("$cachePath.raincompat-new")} | cut -d ' ' -f 1)" = ${quote(expected)}
-            mv -f ${quote("$cachePath.raincompat-new")} ${quote(cachePath)}
-            restorecon ${quote(cachePath)}
-        """
-                .trimIndent(),
+        val plan = CacheReplacement(
+            cachePath, originalSha, previous, expected, enabled, BuildConfig.VERSION_CODE,
         )
-        settings
-            .edit()
-            .putBoolean("enabled", enabled)
-            .putString("installed_sha", expected)
-            .putString("original_sha", originalSha)
-            .putString("cache_path", cachePath)
-            .putInt("applied_version", BuildConfig.VERSION_CODE)
-            .putString("state", if (enabled) "waiting" else "disabled")
-            .commit()
+        // 同一ディレクトリで置換する。シェルの終了時にも作業ファイルを除去する。
+        val staged = quote("$cachePath.raincompat-new-${work.name}")
+        journal.replace(plan) {
+            root(
+                """
+                set -eu
+                trap "rm -f $staged" EXIT
+                cp ${quote(output.path)} $staged
+                chown $ownership $staged
+                chmod 600 $staged
+                restorecon $staged
+                test "${'$'}(sha256sum $staged | cut -d ' ' -f 1)" = ${quote(expected)}
+                test "${'$'}(sha256sum ${quote(source.path)} | cut -d ' ' -f 1)" = ${quote(sourceHash)}
+                test "${'$'}(stat -c '%u:%g' ${quote(cachePath)})" = ${quote(ownership)}
+                test "${'$'}(sha256sum ${quote(cachePath)} | cut -d ' ' -f 1)" = ${quote(previous)}
+                mv -f $staged ${quote(cachePath)}
+                restorecon ${quote(cachePath)}
+                sha256sum ${quote(cachePath)}
+                """.trimIndent(),
+            ).substringAfterLast('\n').substringBefore(' ')
+        }
     }
 
     private fun patch(original: File, work: File): File {
@@ -107,14 +123,14 @@ internal class CacheInstaller(private val context: Context) {
                 zip.write(mergedEntries.toByteArray())
                 zip.closeEntry()
                 zip.putNextEntry(ZipEntry(payloadDexName))
-                context.assets.open("classes.dex").use { it.copyTo(zip) }
+                copyPayload(zip, app.assets::open)
                 zip.closeEntry()
                 // Rain 側の Scudo ヒープ返却 JNI ロード用に、自身の APK パスを記録する（実行時に署名検証を行う）。
                 zip.putNextEntry(ZipEntry("assets/raincompat_apk"))
-                zip.write(context.applicationInfo.sourceDir.toByteArray())
+                zip.write(app.applicationInfo.sourceDir.toByteArray())
                 zip.closeEntry()
                 // 機能別 DexKit 解決結果を framework.jar 世代情報付きでペイロードへ埋め込む。
-                val dexBindings = RainDexResolvers.buildPayloadProperties(context)
+                val dexBindings = RainDexResolvers.buildPayloadProperties(app)
                 if (dexBindings.isNotEmpty()) {
                     zip.putNextEntry(ZipEntry("assets/raincompat_dexkit.properties"))
                     zip.write(dexBindings.toByteArray())
@@ -125,19 +141,24 @@ internal class CacheInstaller(private val context: Context) {
         return output
     }
 
-    fun diagnostics(): String =
+    fun diagnostics(): String = synchronized(operationLock) {
+        requireMainProfile()
         root("tail -n 30 /data/user/0/dev.raincord.app/files/raincompat/diagnostics.jsonl")
+    }
 
-    /**
-     * 手動リセット時に Rain の DE ストレージ上のクラッシュガード状態ファイルを削除する。
-     * パッケージ可視性制約で Rain から ConfigProvider が参照できない環境でも確実に解除できるようにする。
-     */
-    fun resetCrashGuard() {
-        root("rm -f ${quote(DE_CRASH_GUARD_PATH)}")
+    enum class GuardReset { CONFIRMED, PENDING }
+
+    /** 世代の保存と DE ファイルの削除は独立した解除経路。削除を確認できるまで停止表示を残す。 */
+    fun resetCrashGuard(): GuardReset = synchronized(operationLock) {
+        requireMainProfile()
+        resetGuard(settings, System.currentTimeMillis()) {
+            val path = quote(DE_CRASH_GUARD_PATH)
+            root("rm -f $path && test ! -e $path")
+        }
     }
 
     private fun root(command: String): String {
-        val cacheDir = context.cacheDir.apply { mkdirs() }
+        val cacheDir = app.cacheDir.apply { mkdirs() }
         val resultFile = File.createTempFile("root-result-", ".txt", cacheDir)
         try {
             val process =
@@ -172,6 +193,50 @@ internal class CacheInstaller(private val context: Context) {
     private fun quote(value: String): String = "'" + value.replace("'", "'\"'\"'") + "'"
 
     companion object {
+        internal val operationLock = Any()
+
+        fun isSupportedProfile(
+            sdk: Int = Build.VERSION.SDK_INT,
+            uid: Int = android.os.Process.myUid(),
+        ): Boolean = sdk >= 36 && uid in 0 until 100_000
+
+        internal fun resetGuard(
+            settings: SharedPreferences,
+            now: Long,
+            deleteAndVerify: () -> Unit,
+        ): GuardReset {
+            val epochSaved = runCatching {
+                settings.commitChecked {
+                    val previous = settings.getLong("reset_epoch", 0L)
+                    putLong("reset_epoch", maxOf(previous + 1, now))
+                }
+            }
+            try {
+                deleteAndVerify()
+            } catch (error: Exception) {
+                if (epochSaved.isSuccess) return GuardReset.PENDING
+                epochSaved.exceptionOrNull()?.let(error::addSuppressed)
+                throw error
+            }
+            settings.commitChecked {
+                if (settings.getString("state", null) == "blocked") {
+                    putString("state", if (settings.getBoolean("enabled", false)) "waiting" else "disabled")
+                }
+            }
+            return GuardReset.CONFIRMED
+        }
+
+        fun needsSync(settings: SharedPreferences): Boolean =
+            settings.contains("pending_sha") ||
+                (settings.getBoolean("enabled", false) &&
+                    settings.getInt("applied_version", 0) != BuildConfig.VERSION_CODE)
+
+        internal fun copyPayload(output: OutputStream, openAsset: (String) -> InputStream) {
+            openAsset("classes.dex.gzbin").use { asset ->
+                GZIPInputStream(asset).use { dex -> check(dex.copyTo(output) > 0) }
+            }
+        }
+
         private const val TARGET = "dev.raincord.app"
         private const val EMBEDDED_MODULE_ENTRY = "assets/lspatch/modules/dev.raincord.xposed.apk"
         private const val CACHE_DIR = "/data/user/0/dev.raincord.app/cache/lspatch/dev.raincord.xposed"

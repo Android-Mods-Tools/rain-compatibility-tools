@@ -42,4 +42,14 @@
   <string name="config_off">オフ ・ 未設定</string>
   <string name="guard_reset">クラッシュ保護をリセット</string>
   <string name="guard_reset_done">クラッシュ保護をリセットしました。Rainの次の自然な起動から反映します。</string>
+  <string name="status_profile_unsupported">メインユーザーでのみ利用できます</string>
+  <string name="guard_reset_failed">クラッシュ保護を解除できませんでした</string>
+  <string name="guard_reset_pending">解除要求を保存しました。Rootでの削除は確認できていません。次回の起動時にRainが設定を読み取ると解除されます。</string>
+  <string name="sync_failed">補修の自動更新に失敗しました</string>
+  <string name="retry">再試行</string>
+  <string name="event_retry_threw">リソースの再取得で例外が発生</string>
+  <string name="event_retry_internal_error">補修処理で内部エラーが発生</string>
+  <string name="event_bg_memory_trim_partial">バックグラウンドのメモリを一部回収</string>
+  <string name="event_bg_memory_trim_unsupported">バックグラウンドのメモリ回収は未対応</string>
+  <string name="event_bg_memory_trim_failed">バックグラウンドのメモリ回収に失敗</string>
 </resources>

@@ -20,13 +20,14 @@ import dev.ryuya.raincompat.BuildConfig
 import dev.ryuya.xposedkit.CancelHandle
 import dev.ryuya.xposedkit.InlineDeoptimizer
 import dev.ryuya.xposedkit.ProcessGuards
-import java.lang.reflect.InvocationTargetException
 import java.lang.reflect.Member
+import java.util.concurrent.Executor
 import java.util.concurrent.atomic.AtomicBoolean
 
 /** 最も早い予約だけを保持し、起動の安定を記録できた時点で予約を終了する。 */
 internal class HealthyMarkScheduler(
     private val clock: () -> Long = SystemClock::elapsedRealtime,
+    private val worker: Executor,
     private val postDelayed: (Runnable, Long) -> Unit,
     private val removeCallbacks: (Runnable) -> Unit,
 ) {
@@ -47,8 +48,20 @@ internal class HealthyMarkScheduler(
                     synchronized(this@HealthyMarkScheduler) {
                         // キューから取り出された直後に取り消された古い予約も無視する。
                         if (pendingRunnable !== this || completed) return
-                        pendingRunnable = null
-                        completed = action()
+                    }
+                    val scheduled = this
+                    worker.execute {
+                        synchronized(this@HealthyMarkScheduler) {
+                            if (pendingRunnable !== scheduled || completed) return@execute
+                        }
+                        // 同期書き込み中もメインスレッドの予約や取り消しを妨げない。
+                        val saved = runCatching(action).getOrDefault(false)
+                        synchronized(this@HealthyMarkScheduler) {
+                            if (pendingRunnable === scheduled) {
+                                pendingRunnable = null
+                                completed = saved
+                            }
+                        }
                     }
                 }
             }
@@ -76,6 +89,7 @@ class RainResourceHook : IXposedHookLoadPackage {
     private val healthyScheduler by lazy {
         val handler = Handler(Looper.getMainLooper())
         HealthyMarkScheduler(
+            worker = payloadWorker,
             postDelayed = { task, delayMs -> handler.postDelayed(task, delayMs) },
             removeCallbacks = handler::removeCallbacks,
         )
@@ -98,92 +112,81 @@ class RainResourceHook : IXposedHookLoadPackage {
             return
 
         val pid = Process.myPid()
-        val now = System.currentTimeMillis()
-        val initialStore =
-            RainCrashGuardStore.guardFileFromAppInfo(param.appInfo)?.let { RainCrashGuardStore(it) }
-        guardStore = initialStore
-        val initialAttempt =
-            runCatching {
-                initialStore?.beginAttempt(
-                    now = now,
-                    pid = pid,
-                    moduleVersion = BuildConfig.VERSION_CODE,
-                    fingerprint = RainCrashGuardStore.currentFingerprint(),
-                )
-            }.onFailure { error ->
-                Log.w(TAG, "CrashGuard pre-check failed: ${error.javaClass.simpleName}")
-            }.getOrNull()
-
-        val initialAllowed = initialAttempt?.allowed ?: true
-        guardBlocked = !initialAllowed
-
-        if (initialAllowed) {
-            installRecoveryHooks()
-        } else {
-            Log.w(TAG, "CRASH_GUARD_BLOCKED skipping recovery hooks on load; stock fallback active")
-        }
-
-        // Application.attach は診断ログ記録・ApplicationExitInfo 照合・手動リセット検出のため常に軽量にフックする。
+        val fingerprint = RainCrashGuardStore.currentFingerprint()
+        val initialAttempt = runCatching {
+            val file = RainCrashGuardStore.guardFileFromAppInfo(param.appInfo) ?: return@runCatching null
+            val store = RainCrashGuardStore(file)
+            guardStore = store
+            store.beginAttempt(System.currentTimeMillis(), pid, BuildConfig.VERSION_CODE, fingerprint)
+        }.onFailure {
+            Log.w(TAG, "CrashGuard pre-check failed: ${it.javaClass.simpleName}")
+        }.getOrNull()
+        guardBlocked = initialAttempt?.blocked == true
+        val initialSetup = if (initialAttempt?.allowed == true) installRecoveryHooks() else null
+        val attached = AtomicBoolean(false)
         try {
             XposedBridge.hookMethod(
                 Application::class.java.getDeclaredMethod("attach", Context::class.java),
                 object : XC_MethodHook() {
                     override fun afterHookedMethod(call: MethodHookParam) {
                         if (call.hasThrowable()) return
-                        val baseContext = call.args[0] as? Context ?: return
-                        Diagnostics.attach(baseContext)
-                        if (initialAttempt?.resetTriggered == true) {
-                            Diagnostics.event("crash_guard_reset")
-                        }
+                        val context = call.args[0] as? Context ?: return
+                        if (context.packageName != TARGET || !attached.compareAndSet(false, true)) return
+                        val history = RainCrashGuardStore.exitHistory(context)
+                        try {
+                            val store = if (initialAttempt != null) checkNotNull(guardStore)
+                            else RainCrashGuardStore(RainCrashGuardStore.guardFileFromContext(context))
+                                .also { guardStore = it }
+                            val resetEpoch = RainCrashGuardStore.queryResetEpoch(context)
+                            val hostVersion = RainCrashGuardStore.hostVersionCode(context)
+                            // 早期に DE が未確定、または保存に失敗した場合だけ、ここで一度記録する。
+                            val attempt = initialAttempt ?: store.beginAttempt(
+                                System.currentTimeMillis(), pid, BuildConfig.VERSION_CODE,
+                                fingerprint, hostVersion, resetEpoch,
+                            )
+                            guardBlocked = attempt.blocked
+                            val previousExit =
+                                if (attempt.previousPid > 0 && attempt.previousPid != pid) {
+                                    history.value.firstOrNull { it.pid == attempt.previousPid }
+                                } else null
+                            val outcome = store.reconcileAttached(
+                                now = System.currentTimeMillis(),
+                                pid = pid,
+                                moduleVersion = BuildConfig.VERSION_CODE,
+                                hostVersion = hostVersion,
+                                fingerprint = fingerprint,
+                                resetEpoch = resetEpoch,
+                                previousPid = attempt.previousPid,
+                                previousAttemptTime = attempt.previousAttemptTime,
+                                exitReason = previousExit?.reason,
+                                exitTimestamp = previousExit?.timestamp,
+                                exitImportance = previousExit?.importance,
+                            )
+                            Diagnostics.attach(context, history)
+                            if (attempt.resetTriggered || outcome.resetTriggered || outcome.unblocked) {
+                                Diagnostics.event("crash_guard_reset")
+                            }
+                            guardBlocked = outcome.blocked
+                            if (guardBlocked) {
+                                removeRecoveryHooks()
+                                Diagnostics.event("crash_guard_blocked")
+                                Diagnostics.report(context, "blocked")
+                                Log.w(TAG, "CRASH_GUARD_BLOCKED active; hooks suppressed")
+                                return
+                            }
 
-                        val store =
-                            guardStore ?: RainCrashGuardStore(
-                                RainCrashGuardStore.guardFileFromContext(baseContext),
-                            ).also { guardStore = it }
-                        val resetEpoch = RainCrashGuardStore.queryResetEpoch(baseContext)
-                        val hostVersion = RainCrashGuardStore.hostVersionCode(baseContext)
-                        val previousPid = initialAttempt?.previousPid ?: -1
-                        val previousAttemptTime = initialAttempt?.previousAttemptTime ?: 0L
-                        val previousExit =
-                            RainCrashGuardStore.findPreviousExit(baseContext, previousPid)
-                        val outcome =
-                            runCatching {
-                                store.reconcileAttached(
-                                    now = System.currentTimeMillis(),
-                                    pid = pid,
-                                    moduleVersion = BuildConfig.VERSION_CODE,
-                                    hostVersion = hostVersion,
-                                    fingerprint = RainCrashGuardStore.currentFingerprint(),
-                                    resetEpoch = resetEpoch,
-                                    previousPid = previousPid,
-                                    previousAttemptTime = previousAttemptTime,
-                                    exitReason = previousExit?.reason,
-                                    exitTimestamp = previousExit?.timestamp,
-                                    exitImportance = previousExit?.importance,
-                                )
-                            }.getOrNull()
-
-                        if (outcome?.resetTriggered == true || outcome?.unblocked == true) {
-                            if (outcome.resetTriggered) Diagnostics.event("crash_guard_reset")
-                            guardBlocked = false
-                            installRecoveryHooks()
-                        }
-
-                        if (outcome?.blocked == true || guardBlocked) {
-                            guardBlocked = true
+                            val setup = initialSetup ?: installRecoveryHooks()
+                            if (setup == "ready") RetryPolicyRuntime.start(context)
+                            (call.thisObject as? Application)?.let { RainBackgroundMemoryTrim.install(it) }
+                            scheduleHealthyMark(pid, FALLBACK_HEALTHY_DELAY_MS)
+                            Diagnostics.report(context, setup)
+                            if (setup != "ready") Diagnostics.event(setup)
+                            Log.i(TAG, "Recovery setup: $setup")
+                        } catch (error: Throwable) {
                             removeRecoveryHooks()
-                            Diagnostics.event("crash_guard_blocked")
-                            RainCrashGuardStore.reportState(baseContext, "blocked")
-                            Log.w(TAG, "CRASH_GUARD_BLOCKED active; hooks suppressed")
-                            return
+                            Diagnostics.report(context, if (guardBlocked) "blocked" else "setup_failed")
+                            Log.e(TAG, "Recovery setup failed", error)
                         }
-
-                        RetryPolicyRuntime.start(baseContext)
-                        (call.thisObject as? Application)?.let { app ->
-                            RainBackgroundMemoryTrim.install(app)
-                        }
-                        scheduleHealthyMark(pid, FALLBACK_HEALTHY_DELAY_MS)
-                        Log.i(TAG, "READY existing LSPatch; resource retry and bg trim installed")
                     }
                 },
             )
@@ -194,9 +197,10 @@ class RainResourceHook : IXposedHookLoadPackage {
     }
 
     @Synchronized
-    private fun installRecoveryHooks() {
-        if (!recoveryInstalled.compareAndSet(false, true)) return
+    private fun installRecoveryHooks(): String {
+        if (recoveryInstalled.get()) return "ready"
         val cleanups = mutableListOf<CancelHandle>()
+        var frameworkMatched = false
         try {
             val contextImpl =
                 Class.forName(
@@ -261,6 +265,7 @@ class RainResourceHook : IXposedHookLoadPackage {
             check(
                 resources.returnType == Resources::class.java && activity.returnType == contextImpl,
             )
+            frameworkMatched = true
             deoptimizeLegacyClasses(contextImpl, resources.declaringClass, activityThread)
             val resourcesHook =
                 XposedBridge.hookMethod(
@@ -268,35 +273,28 @@ class RainResourceHook : IXposedHookLoadPackage {
                     object : XC_MethodHook() {
                         override fun afterHookedMethod(call: MethodHookParam) {
                             if (
-                                guardBlocked ||
-                                    call.hasThrowable() ||
-                                    creatingActivity.get() != true ||
-                                    call.result != null
+                                guardBlocked || !ResourceRetry.shouldRetry(
+                                    creatingActivity.get() == true, call.hasThrowable(), call.result,
+                                )
                             )
                                 return
-                            val result =
-                                RetryPolicyRuntime.recover(
-                                    {
-                                        try {
-                                            XposedBridge.invokeOriginalMethod(
-                                                resources,
-                                                call.thisObject,
-                                                call.args,
-                                            ) as Resources?
-                                        } catch (error: InvocationTargetException) {
-                                            throw (error.cause ?: error)
-                                        }
-                                    },
-                                    { recovered ->
-                                        val state = if (recovered) "repaired" else "retry_failed"
-                                        Log.w(TAG, "RESOURCE_RETRY state=$state")
-                                        Diagnostics.event(state)
-                                    },
-                                )
-                            if (result != null) call.result = result
+                            RetryPolicyRuntime.recover(
+                                original = {
+                                    XposedBridge.invokeOriginalMethod(
+                                        resources, call.thisObject, call.args,
+                                    ) as Resources?
+                                },
+                                setResult = { call.result = it },
+                                setThrowable = { cause -> call.throwable = cause },
+                                report = { state ->
+                                    Log.w(TAG, "RESOURCE_RETRY state=$state")
+                                    Diagnostics.event(state)
+                                },
+                            )
                         }
                     },
                 )
+            checkNotNull(resourcesHook)
             cleanups.add(CancelHandle { resourcesHook.unhook() })
             val activityHook =
                 XposedBridge.hookMethod(
@@ -329,12 +327,16 @@ class RainResourceHook : IXposedHookLoadPackage {
                         }
                     },
                 )
+            checkNotNull(activityHook)
             cleanups.add(CancelHandle { activityHook.unhook() })
             recoveryCleanups.addAll(cleanups)
+            recoveryInstalled.set(true)
+            return "ready"
         } catch (error: Throwable) {
-            cleanups.asReversed().forEach { runCatching { it.cancel() } }
+            cleanups.asReversed().forEach { runCatching { it.cancel() }.getOrDefault(Unit) }
             recoveryInstalled.set(false)
-            Log.e(TAG, "Unsupported framework; partial hooks removed", error)
+            Log.e(TAG, "Recovery hooks unavailable; partial hooks removed", error)
+            return if (frameworkMatched) "setup_failed" else "unsupported"
         }
     }
 
@@ -359,7 +361,7 @@ class RainResourceHook : IXposedHookLoadPackage {
 
     @Synchronized
     private fun removeRecoveryHooks() {
-        recoveryCleanups.asReversed().forEach { runCatching { it.cancel() } }
+        recoveryCleanups.asReversed().forEach { runCatching { it.cancel() }.getOrDefault(Unit) }
         recoveryCleanups.clear()
         recoveryInstalled.set(false)
         healthyScheduler.cancel()
@@ -370,7 +372,7 @@ class RainResourceHook : IXposedHookLoadPackage {
         healthyScheduler.schedule(delayMs) {
             if (guardBlocked) return@schedule false
             val store = guardStore ?: return@schedule false
-            runCatching { store.markHealthy(pid) }.isSuccess
+            store.markHealthy(pid)
         }
     }
 

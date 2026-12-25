@@ -1,5 +1,9 @@
 package dev.ryuya.raincompat
 
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
+
 internal data class LicenseEntry(
     val id: String,
     val title: String,
@@ -55,4 +59,19 @@ internal fun parseLicenses(app: String, read: (String) -> String): List<LicenseE
     }
     require(result.size > 1)
     return result
+}
+
+/** 直列ワーカー上で解析し、画面や Context を含まない結果だけを再利用する。 */
+internal object LicenseCatalog {
+    private val worker = ThreadPoolExecutor(0, 1, 1, TimeUnit.SECONDS, LinkedBlockingQueue())
+    private var cached: List<LicenseEntry>? = null
+
+    fun load(app: String, read: (String) -> String, complete: (Result<List<LicenseEntry>>) -> Unit) {
+        worker.execute {
+            complete(runCatching {
+                cached?.takeIf { it.first().title == app }
+                    ?: parseLicenses(app, read).also { cached = it }
+            })
+        }
+    }
 }

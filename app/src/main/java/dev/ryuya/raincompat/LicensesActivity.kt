@@ -41,6 +41,7 @@ class LicensesActivity : AppCompatActivity() {
     private lateinit var root: LinearLayout
     private lateinit var toolbar: MaterialToolbar
     private lateinit var entries: List<LicenseEntry>
+    private var pendingState: Bundle? = null
     private var catalog: ListView? = null
     private var reader: NestedScrollView? = null
     private var selected: LicenseEntry? = null
@@ -91,21 +92,27 @@ class LicensesActivity : AppCompatActivity() {
         }
         root.addView(toolbar, -1, -2)
         onBackPressedDispatcher.addCallback(this, detailBack)
-        entries = runCatching {
-            parseLicenses(getString(R.string.app_name)) { path ->
-                assets.open(path).bufferedReader().use { it.readText() }
+        toolbar.setTitle(R.string.licenses)
+        pendingState = state
+        val assets = applicationContext.assets
+        LicenseCatalog.load(getString(R.string.app_name), { path ->
+            assets.open(path).bufferedReader().use { it.readText() }
+        }) { result ->
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                entries = result.getOrElse {
+                    root.addView(label(getString(R.string.license_reader_error)).apply { gravity = Gravity.CENTER })
+                    return@runOnUiThread
+                }
+                pendingState = null
+                query = state?.getString("query").orEmpty()
+                first = state?.getInt("first") ?: 0
+                offset = state?.getInt("offset") ?: 0
+                val id = state?.getString("entry")
+                val item = entries.find { it.id == id }
+                if (item == null) showCatalog() else showDetail(item, state)
             }
-        }.getOrElse {
-            toolbar.setTitle(R.string.licenses)
-            root.addView(label(getString(R.string.license_reader_error)).apply { gravity = Gravity.CENTER })
-            return
         }
-        query = state?.getString("query").orEmpty()
-        first = state?.getInt("first") ?: 0
-        offset = state?.getInt("offset") ?: 0
-        val id = state?.getString("entry")
-        val item = entries.find { it.id == id }
-        if (item == null) showCatalog() else showDetail(item, state)
     }
 
     private fun rememberPosition() {
@@ -116,7 +123,9 @@ class LicensesActivity : AppCompatActivity() {
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
+        pendingState?.let { outState.putAll(it) }
         super.onSaveInstanceState(outState)
+        if (!::entries.isInitialized) return
         rememberPosition()
         outState.putInt("first", first)
         outState.putInt("offset", offset)
@@ -195,77 +204,102 @@ class LicensesActivity : AppCompatActivity() {
         override fun getCount() = items.size
         override fun getItem(position: Int) = items[position]
         override fun getItemId(position: Int) = position.toLong()
+        override fun getViewTypeCount() = 2
+        override fun getItemViewType(position: Int): Int =
+            if (items.getOrNull(position - 1)?.isApp != items[position].isApp) 1 else 0
 
         override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
-            val item = items[position]
-            val start = items.getOrNull(position - 1)?.isApp != item.isApp
-            val end = items.getOrNull(position + 1)?.isApp != item.isApp
-            val group = column()
-            if (start) {
-                val title = if (item.isApp) R.string.catalog_app else R.string.catalog_libraries
-                group.addView(label(getString(title), Style.TextAppearance_Material3_TitleSmall,
-                    androidx.appcompat.R.attr.colorPrimary).apply {
+            val holder = convertView?.tag as? ViewHolder ?: ViewHolder(getItemViewType(position) == 1)
+            val item = getItem(position)
+            holder.bind(item, items.getOrNull(position + 1)?.isApp != item.isApp)
+            return holder.group
+        }
+    }
+
+    private inner class ViewHolder(start: Boolean) {
+        val group = column()
+        private val heading = if (start) {
+            label("", Style.TextAppearance_Material3_TitleSmall, androidx.appcompat.R.attr.colorPrimary)
+                .apply {
                     isAccessibilityHeading = true
                     setPadding(dp(8), dp(18), dp(8), dp(8))
-                })
-            }
+                }
+        } else null
+        private val info = Metadata(false)
+        private val divider = MaterialDivider(this@LicensesActivity).apply {
+            dividerInsetStart = dp(16)
+            dividerInsetEnd = dp(16)
+        }
+        private val container = card(20)
+        private lateinit var bound: LicenseEntry
+        private var last: Boolean? = null
+
+        init {
+            heading?.let { group.addView(it) }
             val row = LinearLayout(this@LicensesActivity).apply {
                 gravity = Gravity.CENTER_VERTICAL
                 minimumHeight = dp(64)
                 setPadding(dp(16), dp(12), dp(16), dp(12))
-                addView(metadata(item, false), LayoutParams(0, -2, 1f))
+                addView(info.body, LayoutParams(0, -2, 1f))
                 addView(label("›").apply {
                     textSize = 20f
                     gravity = Gravity.END
                     importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
                 }, dp(20), -2)
             }
-            val card = card(20).apply {
-                val top = if (start) dp(20).toFloat() else 0f
-                val bottom = if (end) dp(20).toFloat() else 0f
-                shapeAppearanceModel = shapeAppearanceModel.toBuilder()
-                    .setTopLeftCornerSize(top).setTopRightCornerSize(top)
-                    .setBottomLeftCornerSize(bottom).setBottomRightCornerSize(bottom).build()
-                setOnClickListener { showDetail(item, null) }
-                addView(column().apply {
-                    addView(row, -1, -2)
-                    if (!end) addView(MaterialDivider(context).apply {
-                        dividerInsetStart = dp(16)
-                        dividerInsetEnd = dp(16)
-                    }, -1, -2)
-                }, -1, -2)
-            }
-            group.addView(card, -1, -2)
-            group.setOnClickListener { card.performClick() }
+            container.addView(column().apply {
+                addView(row, -1, -2)
+                addView(divider, -1, -2)
+            }, -1, -2)
+            container.setOnClickListener { showDetail(bound, null) }
+            group.addView(container, -1, -2)
+            group.setOnClickListener { container.performClick() }
             group.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-            return group
+            group.tag = this
+        }
+
+        fun bind(item: LicenseEntry, end: Boolean) {
+            bound = item
+            info.bind(item)
+            heading?.setText(if (item.isApp) R.string.catalog_app else R.string.catalog_libraries)
+            if (last == end) return
+            last = end
+            divider.visibility = if (end) View.GONE else View.VISIBLE
+            val top = if (heading != null) dp(20).toFloat() else 0f
+            val bottom = if (end) dp(20).toFloat() else 0f
+            container.shapeAppearanceModel = container.shapeAppearanceModel.toBuilder()
+                .setTopLeftCornerSize(top).setTopRightCornerSize(top)
+                .setBottomLeftCornerSize(bottom).setBottomRightCornerSize(bottom).build()
         }
     }
 
-    private fun metadata(item: LicenseEntry, detail: Boolean): LinearLayout {
+    private inner class Metadata(detail: Boolean) {
         val body = column()
-        val titleStyle = if (detail) Style.TextAppearance_Material3_TitleLarge
-            else Style.TextAppearance_Material3_TitleMedium
-        body.addView(label(item.title, titleStyle, Attr.colorOnSurface))
-        val meta = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
-        val ink = if (detail) Attr.colorOnPrimaryContainer else Attr.colorOnSecondaryContainer
-        meta.addView(label(item.license, Style.TextAppearance_Material3_LabelSmall, ink).apply {
-            background = rounded(if (detail) Attr.colorPrimaryContainer else Attr.colorSecondaryContainer, 999)
-            setPadding(dp(8), dp(2), dp(8), dp(2))
-        }, -2, -2)
-        if (item.version.isNotBlank()) {
-            meta.addView(label(item.version, Style.TextAppearance_Material3_BodySmall).apply {
-                setPaddingRelative(dp(8), 0, 0, 0)
-            })
+        private val title = label("", if (detail) Style.TextAppearance_Material3_TitleLarge
+            else Style.TextAppearance_Material3_TitleMedium, Attr.colorOnSurface)
+        private val license = label("", Style.TextAppearance_Material3_LabelSmall,
+            if (detail) Attr.colorOnPrimaryContainer else Attr.colorOnSecondaryContainer)
+        private val version = label("", Style.TextAppearance_Material3_BodySmall)
+
+        init {
+            body.addView(title)
+            val meta = LinearLayout(this@LicensesActivity).apply { gravity = Gravity.CENTER_VERTICAL }
+            license.background = rounded(
+                if (detail) Attr.colorPrimaryContainer else Attr.colorSecondaryContainer, 999,
+            )
+            license.setPadding(dp(8), dp(2), dp(8), dp(2))
+            meta.addView(license, -2, -2)
+            version.setPaddingRelative(dp(8), 0, 0, 0)
+            meta.addView(version)
+            body.addView(meta, LayoutParams(-1, -2).apply { topMargin = dp(6) })
         }
-        body.addView(meta, LayoutParams(-1, -2).apply { topMargin = dp(6) })
-        if (detail && !item.isApp) {
-            body.addView(label(item.id, Style.TextAppearance_Material3_BodySmall).apply {
-                setPadding(0, dp(8), 0, 0)
-            })
-            if (item.reference) body.addView(label(getString(R.string.catalog_reference)))
+
+        fun bind(item: LicenseEntry) {
+            title.text = item.title
+            license.text = item.license
+            version.text = item.version
+            version.visibility = if (item.version.isBlank()) View.GONE else View.VISIBLE
         }
-        return body
     }
 
     private fun showDetail(item: LicenseEntry, state: Bundle?) {
@@ -344,7 +378,15 @@ class LicensesActivity : AppCompatActivity() {
 
     private fun metaCard(item: LicenseEntry) = card(20).apply {
         setContentPadding(dp(16), dp(16), dp(16), dp(16))
-        addView(metadata(item, true), -1, -2)
+        val info = Metadata(true)
+        info.bind(item)
+        if (!item.isApp) {
+            info.body.addView(label(item.id, Style.TextAppearance_Material3_BodySmall).apply {
+                setPadding(0, dp(8), 0, 0)
+            })
+            if (item.reference) info.body.addView(label(getString(R.string.catalog_reference)))
+        }
+        addView(info.body, -1, -2)
     }
 
     private fun card(corners: Int) = MaterialCardView(this).apply {

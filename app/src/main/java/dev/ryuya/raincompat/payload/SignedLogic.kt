@@ -14,8 +14,8 @@ import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 
 /**
- * Loads a replaceable implementation from this module's installed release APK.
- * Keep the interface and any values crossing it outside the implementation namespace.
+ * インストール済みの署名済み APK から更新可能な実装を読み込む。
+ * 契約と受け渡す型は実装専用の名前空間の外に置く。
  */
 internal class SignedLogic<T : Any>(
     private val packageName: String,

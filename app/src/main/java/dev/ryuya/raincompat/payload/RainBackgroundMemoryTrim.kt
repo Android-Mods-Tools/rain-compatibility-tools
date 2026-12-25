@@ -13,24 +13,35 @@ import android.os.Looper
 import android.os.Process
 import android.util.Log
 import android.view.View
+import android.view.inspector.WindowInspector
 import dev.ryuya.raincompat.BuildConfig
 import java.io.File
-import java.lang.reflect.Field
 import java.lang.reflect.Method
 import java.security.MessageDigest
 import java.util.Collections
 import java.util.WeakHashMap
+import java.util.concurrent.Future
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
+
+internal enum class TrimResult { SUCCESS, UNSUPPORTED, FAILED }
 
 /** Rain のバックグラウンド待機時に GPU キャッシュと未使用 Scudo ヒープを回収する判定ポリシー。 */
 internal object RainBackgroundTrimPolicy {
     const val IDLE_DELAY_MS: Long = 8_000L
 
     /** 表示中 Activity も可視ウィンドウも無い場合のみ回収対象とする。 */
-    fun shouldTrim(startedActivities: Int, hasVisibleWindow: Boolean): Boolean =
-        startedActivities <= 0 && !hasVisibleWindow
+    fun shouldTrim(startedActivities: Int, hasVisibleWindow: () -> Boolean): Boolean =
+        startedActivities == 0 && runCatching { !hasVisibleWindow() }.getOrDefault(false)
+
+    fun event(graphics: TrimResult, heap: TrimResult): String = when {
+        graphics == TrimResult.SUCCESS && heap == TrimResult.SUCCESS -> "bg_memory_trimmed"
+        graphics == TrimResult.SUCCESS || heap == TrimResult.SUCCESS -> "bg_memory_trim_partial"
+        graphics == TrimResult.FAILED || heap == TrimResult.FAILED -> "bg_memory_trim_failed"
+        else -> "bg_memory_trim_unsupported"
+    }
 }
 
 /**
@@ -44,8 +55,8 @@ internal object RainNativeHeapPurge {
         "7fff3c5765ee1fb0a351c286ec190de50905feac997c9a991befe6fd6fb4c281"
     private const val LIB_NAME = "raincompat_heap_purge"
 
-    private val loadAttempted = AtomicBoolean(false)
-    @Volatile private var loaded = false
+    // 準備と回収はいずれも同じ直列ワーカーで行う。
+    private var loadResult: TrimResult? = null
 
     internal data class ApkCandidate(val sourceDir: String, val fromVisiblePackage: Boolean)
 
@@ -63,21 +74,18 @@ internal object RainNativeHeapPurge {
             else -> null
         }
 
-    /** 未使用 Scudo ネイティブヒープの返却を試行し、成功時のみ true を返す。 */
-    fun purge(context: Context): Boolean {
-        if (!ensureLoaded(context)) return false
-        return try {
-            nativePurge()
-        } catch (error: LinkageError) {
-            Log.w(TAG, "NATIVE_HEAP_PURGE_FAILED ${error.javaClass.simpleName}")
-            false
-        }
+    fun purge(): TrimResult = try {
+        if (nativePurge()) TrimResult.SUCCESS else TrimResult.FAILED
+    } catch (error: LinkageError) {
+        Log.w(TAG, "NATIVE_HEAP_PURGE_FAILED ${error.javaClass.simpleName}")
+        TrimResult.FAILED
     }
 
+    fun prepare(context: Context): TrimResult =
+        loadResult ?: load(context).also { loadResult = it }
+
     @Suppress("DEPRECATION")
-    private fun ensureLoaded(context: Context): Boolean {
-        if (loaded) return true
-        if (!loadAttempted.compareAndSet(false, true)) return loaded
+    private fun load(context: Context): TrimResult {
         try {
             val pm = context.packageManager
             val visibleInfo =
@@ -145,16 +153,16 @@ internal object RainNativeHeapPurge {
                             .asSequence()
                             .map { "lib/$it/$fileName" }
                             .firstOrNull { zip.getEntry(it)?.method == ZipEntry.STORED }
-                    } ?: throw UnsatisfiedLinkError("No compatible stored library $LIB_NAME")
+                    } ?: return TrimResult.UNSUPPORTED
                 System.load("$sourceDir!/$entry")
             }
-            loaded = true
+            return TrimResult.SUCCESS
         } catch (error: Exception) {
             Log.w(TAG, "NATIVE_HEAP_PURGE_UNAVAILABLE ${error.javaClass.simpleName}: ${error.message}")
         } catch (error: LinkageError) {
             Log.w(TAG, "NATIVE_HEAP_PURGE_UNAVAILABLE ${error.javaClass.simpleName}: ${error.message}")
         }
-        return loaded
+        return TrimResult.FAILED
     }
 
     @JvmStatic private external fun nativePurge(): Boolean
@@ -169,7 +177,7 @@ internal object RainNativeHeapPurge {
 internal object RainBackgroundMemoryTrim {
     private const val TAG = "RainCompat"
     private val installed = AtomicBoolean(false)
-    private val recordedOnce = AtomicBoolean(false)
+    private var lastEvent: String? = null
 
     private val hardwareRendererClass: Class<*>? by lazy {
         runCatching {
@@ -230,55 +238,69 @@ internal object RainBackgroundMemoryTrim {
         }.getOrNull()
     }
 
-    private val wmgViewsField: Field? by lazy {
-        runCatching {
-            windowManagerGlobalClass?.getDeclaredField("mViews")?.apply { isAccessible = true }
-        }.getOrNull()
-    }
-
-    /** Application ライフサイクル監視を 1 回だけ登録し、非表示時の遅延メモリ回収を有効化する。 */
+    /** 可視性の判定と描画処理だけをメインスレッドで行い、復帰時は古い予約を無効にする。 */
     fun install(app: Application) {
         if (!installed.compareAndSet(false, true)) return
         val main = Handler(Looper.getMainLooper())
         val started = Collections.newSetFromMap(WeakHashMap<Activity, Boolean>())
+        val generation = AtomicLong()
+        var pending: Future<*>? = null
+
+        fun canTrim() = RainBackgroundTrimPolicy.shouldTrim(started.size) {
+            WindowInspector.getGlobalWindowViews().any { it.windowVisibility == View.VISIBLE }
+        }
 
         val trimTask = Runnable {
-            if (!RainBackgroundTrimPolicy.shouldTrim(started.size, hasVisibleWindow())) {
-                return@Runnable
-            }
-            try {
-                trimGraphicsIfHidden()
-                val purged = RainNativeHeapPurge.purge(app)
-                Log.i(TAG, "BG_MEMORY_TRIM_EXECUTED heapPurged=$purged")
-                if (recordedOnce.compareAndSet(false, true)) {
-                    Diagnostics.event("bg_memory_trimmed")
+            if (!canTrim()) return@Runnable
+            val ticket = generation.get()
+            pending = payloadWorker.submit {
+                if (generation.get() != ticket) return@submit
+                val load = RainNativeHeapPurge.prepare(app)
+                main.post {
+                    // 署名検証やロード中に復帰した場合や、新たにウィンドウが表示された場合も中止する。
+                    if (generation.get() != ticket || !canTrim()) return@post
+                    val graphics = runCatching { trimGraphics() }.getOrDefault(TrimResult.FAILED)
+                    pending = payloadWorker.submit purge@{
+                        if (generation.get() != ticket) return@purge
+                        val heap = if (load == TrimResult.SUCCESS) RainNativeHeapPurge.purge() else load
+                        val event = RainBackgroundTrimPolicy.event(graphics, heap)
+                        Log.i(TAG, "BG_MEMORY_TRIM graphics=$graphics heap=$heap")
+                        if (lastEvent != event) {
+                            lastEvent = event
+                            Diagnostics.event(event)
+                        }
+                    }
                 }
-            } catch (error: Exception) {
-                Log.w(TAG, "BG_MEMORY_TRIM_FAILED ${error.javaClass.simpleName}")
-            } catch (error: LinkageError) {
-                Log.w(TAG, "BG_MEMORY_TRIM_FAILED ${error.javaClass.simpleName}")
             }
+        }
+
+        fun cancelTrim() {
+            generation.incrementAndGet()
+            main.removeCallbacks(trimTask)
+            pending?.cancel(false)
+            pending = null
         }
 
         fun scheduleIfBackground() {
             if (started.isNotEmpty()) return
-            main.removeCallbacks(trimTask)
+            cancelTrim()
             main.postDelayed(trimTask, RainBackgroundTrimPolicy.IDLE_DELAY_MS)
         }
 
         app.registerActivityLifecycleCallbacks(
             object : Application.ActivityLifecycleCallbacks {
-                override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) =
-                    Unit
+                override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) {
+                    cancelTrim()
+                }
 
                 override fun onActivityStarted(activity: Activity) {
                     started.add(activity)
-                    main.removeCallbacks(trimTask)
+                    cancelTrim()
                 }
 
                 override fun onActivityResumed(activity: Activity) {
                     started.add(activity)
-                    main.removeCallbacks(trimTask)
+                    cancelTrim()
                 }
 
                 override fun onActivityPaused(activity: Activity) = Unit
@@ -288,8 +310,7 @@ internal object RainBackgroundMemoryTrim {
                     scheduleIfBackground()
                 }
 
-                override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) =
-                    Unit
+                override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) = Unit
 
                 override fun onActivityDestroyed(activity: Activity) {
                     started.remove(activity)
@@ -300,24 +321,24 @@ internal object RainBackgroundMemoryTrim {
         Log.i(TAG, "BG_MEMORY_TRIM_READY")
     }
 
-    private fun hasVisibleWindow(): Boolean =
-        runCatching {
-            val instance = wmgGetInstance?.invoke(null) ?: return false
-            val views = wmgViewsField?.get(instance) as? List<*> ?: return false
-            views.any { (it as? View)?.windowVisibility == View.VISIBLE }
-        }.getOrDefault(false)
-
     @Suppress("DEPRECATION")
-    private fun trimGraphicsIfHidden() {
-        val all = cacheTrimAll
-        if (all != null) {
-            runCatching { trimCachesMethod?.invoke(null, all) }
+    private fun trimGraphics(): TrimResult {
+        var result = TrimResult.UNSUPPORTED
+        fun invoke(method: Method?, receiver: Any?, level: Int): Boolean {
+            if (method == null) return false
+            val success = runCatching { method.invoke(receiver, level) != false }.getOrDefault(false)
+            if (success) result = TrimResult.SUCCESS
+            else if (result != TrimResult.SUCCESS) result = TrimResult.FAILED
+            return success
         }
-        val wmg = runCatching { wmgGetInstance?.invoke(null) }.getOrNull()
-        if (wmg != null && wmgTrimMemory != null) {
-            wmgTrimMemory?.invoke(wmg, ComponentCallbacks2.TRIM_MEMORY_COMPLETE)
-        } else {
-            trimMemoryMethod?.invoke(null, ComponentCallbacks2.TRIM_MEMORY_COMPLETE)
+        cacheTrimAll?.let { invoke(trimCachesMethod, null, it) }
+        val level = ComponentCallbacks2.TRIM_MEMORY_COMPLETE
+        val manager = runCatching { wmgGetInstance?.invoke(null) }.onFailure {
+            if (result != TrimResult.SUCCESS) result = TrimResult.FAILED
+        }.getOrNull()
+        if (manager == null || !invoke(wmgTrimMemory, manager, level)) {
+            invoke(trimMemoryMethod, null, level)
         }
+        return result
     }
 }

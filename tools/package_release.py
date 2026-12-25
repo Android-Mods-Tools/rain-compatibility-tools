@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Build and package a continuously signed release from committed sources."""
+"""コミット済みソースから継続署名付きの配布物を生成する。"""
+import gzip
 import hashlib
 import json
 import os
@@ -15,6 +16,20 @@ CERTIFICATE = '7fff3c5765ee1fb0a351c286ec190de50905feac997c9a991befe6fd6fb4c281'
 def run(*args, capture=False):
     return subprocess.run([str(value) for value in args], cwd=ROOT, check=True,
                           text=True, capture_output=capture)
+
+
+def verify_payload(archive, raw_dex):
+    """旧アセットの混入、二重圧縮、生成した DEX からの差異を検出する。"""
+    payload = 'assets/classes.dex.gzbin'
+    names = archive.namelist()
+    if names.count(payload) != 1 or 'assets/classes.dex' in names or 'assets/classes.dex.gz' in names:
+        raise ValueError('Expected a single compressed payload')
+    if archive.getinfo(payload).compress_type != zipfile.ZIP_STORED:
+        raise ValueError('Expected a stored gzip payload')
+    if any('assets/' + name in names for name in ('Apache-2.0.txt', 'KOTLIN-LICENSE.txt')):
+        raise ValueError('Duplicate license assets')
+    if not raw_dex or gzip.decompress(archive.read(payload)) != raw_dex:
+        raise ValueError('Payload DEX mismatch')
 
 
 def main():
@@ -33,7 +48,7 @@ def main():
     apk = output / entry['outputFile']
     with zipfile.ZipFile(apk) as archive:
         assert not any(name.startswith('META-INF/xposed/') for name in archive.namelist())
-        assert archive.read('assets/classes.dex') == (ROOT / 'app/build/generated/payloadAssets/classes.dex').read_bytes()
+        verify_payload(archive, (ROOT / 'app/build/payload/dex/classes.dex').read_bytes())
     badging = run(tools / 'aapt2', 'dump', 'badging', apk, capture=True).stdout
     assert "name='dev.ryuya.raincompat'" in badging
     assert "targetSdkVersion:'37'" in badging and 'application-debuggable' not in badging

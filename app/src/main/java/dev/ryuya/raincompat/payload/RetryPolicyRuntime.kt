@@ -32,39 +32,18 @@ internal object RetryPolicyRuntime {
 
     fun start(context: Context) = api.start(context)
 
-    fun recover(original: () -> Resources?, outcome: (Boolean) -> Unit): Resources? {
-        val callerThread = Thread.currentThread()
-        var open = true
-        var attempted: Result<Resources?>? = null
-        val retry = Callable {
-            check(Thread.currentThread() === callerThread && open) {
-                "The native retry is available only during the resource callback"
-            }
-            val result = attempted ?: runCatching { original() }.also { attempted = it }
-            result.getOrThrow()
-        }
+    fun recover(
+        original: () -> Resources?,
+        setResult: (Resources) -> Unit,
+        setThrowable: (Throwable) -> Unit,
+        report: (String) -> Unit,
+    ) {
         val candidate = api.current
-        try {
-            val recovered = try {
-                val result = candidate.logic.recover(retry)
-                check(result == null || result === attempted?.getOrNull()) {
-                    "Recovery must return the native resource result"
-                }
-                result
-            } catch (error: RuntimeException) {
-                attempted?.exceptionOrNull()?.let { throw it }
-                api.reject(candidate, error)
-                bundled.recover(retry)
-            } catch (error: LinkageError) {
-                attempted?.exceptionOrNull()?.let { throw it }
-                api.reject(candidate, error)
-                bundled.recover(retry)
-            }
-            attempted?.getOrThrow()
-            if (attempted != null) outcome(recovered != null)
-            return recovered
-        } finally {
-            open = false
-        }
+        ResourceRetry.applyToHook(
+            original, setResult, setThrowable, report,
+            recover = candidate.logic::recover,
+            reject = { api.reject(candidate, it) },
+            fallback = bundled::recover,
+        )
     }
 }

@@ -1,32 +1,40 @@
 package dev.ryuya.raincompat.payload
 
-import android.app.ActivityManager
+import android.app.ApplicationExitInfo
 import android.content.Context
 import android.os.Process
+import android.os.UserManager
 import android.util.Log
 import java.io.File
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 import org.json.JSONObject
 
-/** Bounded, event-driven diagnostics. No account data, messages, stack traces or polling. */
+/** 診断と安定確認の書き込み順を保ち、待機中はワーカーを終了する。 */
+internal val payloadWorker =
+    ThreadPoolExecutor(0, 1, 15, TimeUnit.SECONDS, LinkedBlockingQueue()) { task ->
+        Thread(task, "RainCompatEvents").apply { isDaemon = true }
+    }
+
+/** ユーザー解除後にだけ CE に記録する。ファイル操作と状態報告は全て直列化する。 */
 internal object Diagnostics {
     private var folder: File? = null
 
-    @Synchronized
-    fun attach(context: Context) {
-        try {
-            folder = File(context.filesDir, "raincompat").apply { mkdirs() }
-            event("application_attached")
-            val directory = requireNotNull(folder)
+    fun attach(context: Context, history: Lazy<List<ApplicationExitInfo>>) {
+        val attachedAt = System.currentTimeMillis()
+        submit {
+            if (context.getSystemService(UserManager::class.java)?.isUserUnlocked != true) return@submit
+            if (context.isDeviceProtectedStorage) return@submit
+            val directory = File(context.filesDir, "raincompat")
+            check(directory.isDirectory || directory.mkdirs())
+            folder = directory
+            record("application_attached", attachedAt)
             val marker = File(directory, "last-exit-time")
-            val since = if (marker.exists()) marker.readText().toLongOrNull() ?: 0 else 0
-            val exits =
-                context
-                    .getSystemService(ActivityManager::class.java)
-                    ?.getHistoricalProcessExitReasons(null, 0, 8)
-                    .orEmpty()
+            val since = if (marker.exists()) marker.readText().toLongOrNull() ?: 0L else 0L
             var newest = since
-            for (exit in exits.asReversed()) {
-                if (exit.timestamp <= since || exit.processName != "dev.raincord.app") continue
+            for (exit in history.value.asReversed()) {
+                if (exit.timestamp <= since) continue
                 write(
                     JSONObject()
                         .put("event", "previous_exit")
@@ -38,24 +46,29 @@ internal object Diagnostics {
                 newest = maxOf(newest, exit.timestamp)
             }
             if (newest > since) marker.writeText(newest.toString())
-        } catch (error: Exception) {
-            Log.w("RainCompat", "Diagnostic storage unavailable: ${error.javaClass.simpleName}")
         }
     }
 
-    @Synchronized
+    fun report(context: Context, state: String) {
+        submit { RainCrashGuardStore.reportState(context, state) }
+    }
+
     fun event(name: String) {
-        try {
-            if (folder == null) return
-            write(
-                JSONObject()
-                    .put("event", name)
-                    .put("time", System.currentTimeMillis())
-                    .put("pid", Process.myPid()),
-            )
-        } catch (error: Exception) {
-            Log.w("RainCompat", "Diagnostic write unavailable: ${error.javaClass.simpleName}")
+        val time = System.currentTimeMillis()
+        submit { record(name, time) }
+    }
+
+    private fun submit(action: () -> Unit) {
+        payloadWorker.execute {
+            runCatching(action).onFailure {
+                Log.w("RainCompat", "Diagnostic storage unavailable: ${it.javaClass.simpleName}")
+            }
         }
+    }
+
+    private fun record(name: String, time: Long) {
+        if (folder == null) return
+        write(JSONObject().put("event", name).put("time", time).put("pid", Process.myPid()))
     }
 
     private fun write(event: JSONObject) {

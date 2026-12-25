@@ -7,25 +7,21 @@ import android.net.Uri
 import android.os.Binder
 import android.os.Bundle
 
-/** Only Rain's UID can read its toggle or report a fixed diagnostic state. */
+/** Rain の UID からだけ設定の参照と所定の状態の報告を受け付ける。 */
 class ConfigProvider : ContentProvider() {
     override fun onCreate() = true
 
     override fun call(method: String, arg: String?, extras: Bundle?): Bundle {
         val app = requireNotNull(context)
-        // Root-only command integration records a deployment performed over ADB.
-        // This endpoint never executes a command or reads any Rain data.
+        // ADB 経由で実施済みの置換を記録する専用経路。コマンドの実行や Rain の読み出しは行わない。
         if (method == "record_install") {
             if (Binder.getCallingUid() != 0) throw SecurityException("Root required")
             val sha = requireNotNull(extras?.getString("sha"))
             require(sha.matches(Regex("[0-9a-f]{64}")))
             val enabled = extras.getBoolean("enabled", false)
-            app.getSharedPreferences("settings", 0)
-                .edit()
-                .putString("installed_sha", sha)
-                .putBoolean("enabled", enabled)
-                .putString("state", if (enabled) "waiting" else "disabled")
-                .commit()
+            synchronized(CacheInstaller.operationLock) {
+                CacheJournal(app.getSharedPreferences("settings", 0)).recordExternalInstall(sha, enabled)
+            }
             return Bundle()
         }
         val packages = app.packageManager.getPackagesForUid(Binder.getCallingUid()).orEmpty()
@@ -33,9 +29,11 @@ class ConfigProvider : ContentProvider() {
         val prefs = app.getSharedPreferences("settings", 0)
         return when (method) {
             "read" ->
-                Bundle().apply {
-                    putBoolean("enabled", prefs.getBoolean("enabled", true))
-                    putLong("reset_epoch", prefs.getLong("reset_epoch", 0L))
+                synchronized(prefs) {
+                    Bundle().apply {
+                        putBoolean("enabled", prefs.getBoolean("enabled", true))
+                        putLong("reset_epoch", prefs.getLong("reset_epoch", 0L))
+                    }
                 }
             "report" -> {
                 val state = extras?.getString("state")
@@ -51,14 +49,15 @@ class ConfigProvider : ContentProvider() {
                             "retry_failed",
                         ),
                 )
-                val edit =
-                    prefs
-                        .edit()
-                        .putString("state", state)
+                synchronized(prefs) {
+                    // 復元後も動作している旧プロセスの通知でオフ表示を上書きしない。
+                    if (!prefs.getBoolean("enabled", true)) return Bundle()
+                    val edit = prefs.edit().putString("state", state)
                         .putLong("updated", System.currentTimeMillis())
-                if (state == "repaired") edit.putInt("repairs", prefs.getInt("repairs", 0) + 1)
-                if (state == "retry_failed") edit.putInt("failed", prefs.getInt("failed", 0) + 1)
-                edit.apply()
+                    if (state == "repaired") edit.putInt("repairs", prefs.getInt("repairs", 0) + 1)
+                    if (state == "retry_failed") edit.putInt("failed", prefs.getInt("failed", 0) + 1)
+                    edit.apply()
+                }
                 Bundle()
             }
             else -> throw IllegalArgumentException("Unknown operation")
