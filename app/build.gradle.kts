@@ -102,8 +102,8 @@ android {
 dependencies {
     // Rain 内蔵の旧 LSPatch ブリッジを使うため、Xposed API はコンパイル時のみ参照する。
     compileOnly("de.robv.android.xposed:api:82")
-    implementation("dev.ryuya.xposedkit:xposed-runtime-kit:0.2.0")
-    implementation("org.luckypray:dexkit:2.3.0")
+    implementation("dev.ryuya.xposedkit:xposed-runtime-kit:0.2.1")
+    implementation("org.luckypray:dexkit:2.3.1")
     implementation("com.google.android.material:material:1.14.0")
     testImplementation("junit:junit:4.13.2")
 }
@@ -165,7 +165,7 @@ val dependencyLicenses =
                 .file("third_party/Apache-2.0.txt")
                 .copyTo(out.resolve("Apache-2.0.txt"), true)
             rootProject
-                .file("third_party/KOTLIN-2.4.21.txt")
+                .file("third_party/KOTLIN-2.5.0.txt")
                 .copyTo(out.resolve("KOTLIN-LICENSE.txt"), true)
             val notices = buildString {
                 append(
