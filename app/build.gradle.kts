@@ -28,8 +28,8 @@ android {
         applicationId = "dev.ryuya.raincompat"
         minSdk = 36
         targetSdk = 37
-        versionCode = 20
-        versionName = "0.1.19"
+        versionCode = 21
+        versionName = "0.1.20"
         ndk {
             // 64bit arm64-v8a 専用のため libdexkit.so 等の不要 ABI を除外して APK を軽量化
             abiFilters += "arm64-v8a"
