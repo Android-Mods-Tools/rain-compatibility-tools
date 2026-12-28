@@ -29,8 +29,8 @@ android {
         applicationId = "dev.ryuya.raincompat"
         minSdk = 36
         targetSdk = 37
-        versionCode = 23
-        versionName = "0.1.22"
+        versionCode = 24
+        versionName = "0.1.23"
         ndk {
             // 64bit arm64-v8a 専用のため libdexkit.so 等の不要 ABI を除外して APK を軽量化
             abiFilters += "arm64-v8a"
@@ -42,8 +42,8 @@ android {
         }
     }
     androidResources {
-        // 対応ロケール（英語・日本語・韓国語・中国語（簡体字））のみ保持し依存ライブラリの不要翻訳を除外
-        localeFilters += listOf("en", "ja", "ko", "zh-rCN")
+        // 対応ロケール（10言語）のみ保持し依存ライブラリの不要翻訳を除外
+        localeFilters += listOf("en", "ja", "ko", "zh-rCN", "zh-rTW", "ru", "pt-rBR", "in", "tr", "es")
         // AAPT2 による .gz の自動展開を避け、GZIP 済みのペイロードを再圧縮せず格納する。
         noCompress += "gzbin"
     }
