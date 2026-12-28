@@ -1,12 +1,12 @@
 # Rain Compatibility Tools
 
-日本語 · [English](README.en.md)
+日本語 · [English](README.en.md) · [한국어](docs/README.ko.md) · [简体中文](docs/README.zh-CN.md) · [繁體中文](docs/README.zh-TW.md) · [Русский](docs/README.ru.md) · [Português (Brasil)](docs/README.pt-BR.md) · [Bahasa Indonesia](docs/README.id.md) · [Türkçe](docs/README.tr.md) · [Español](docs/README.es.md)
 
 Rain の起動時に起きる不定期なクラッシュを診断する Root アプリです。起動時に Android がリソースを返さなかった場合に一度だけ再試行し、Rain がバックグラウンドで待機している間にメモリを回収します。
 
 ## 対応環境
 
-- Android 16（API 36）以降、`arm64-v8a` 専用。メインユーザーでの Root 権限が必要です。SDK の上限は固定していません。
+- Android 16（API 36）以降、`arm64-v8a` 専用（Android 17 QPR2 以降にも対応）。メインユーザーでの Root 権限が必要です。SDK の上限は固定していません。
 - LSPatch モジュールを内蔵した Rain（`dev.raincord.app`）が対象です。特定のバージョンや APK のハッシュに限定せず、インストール済みの APK から内蔵モジュールと対応するキャッシュを特定し、照合します。
 
 **Vector から Rain への注入は有効にしないでください。** 本アプリは Rain 内蔵の LSPatch を使います。二重注入により、起動時にネイティブクラッシュが繰り返し発生することを実機で確認しています。
@@ -27,7 +27,7 @@ Rain のキャッシュを消去すると補修も消えます。引き続き使
 
 ## クラッシュ保護
 
-Rain の起動時に **2分以内に3回** のクラッシュを検知すると、起動を保護するために本アプリのリソース補修とメモリ回収のフックを自動で一時停止します。
+Rain の起動時に **2分以内に3回** のクラッシュを検知すると、起動を保護するために本アプリのリソース補修とメモリ回収のフックを自動で一時停止します。`ApplicationExitInfo` により通常のプロセス終了を誤検知しないよう判定します。
 
 - **手動解除** — メイン画面に **「クラッシュ保護により一時停止中」** と表示されたら、**「クラッシュ保護をリセット」** をタップします。解除は Rain の次の自然な起動から反映されます。解除要求だけが保存された場合は、Rain が要求を読み取るまで一時停止の表示が残ります。
 - **自動解除** — 本アプリのモジュール更新、Rain 本体の更新、OS のビルド識別子（`Build.FINGERPRINT`）の変更を検知した場合も、一時停止が解除されます。
@@ -44,6 +44,21 @@ Rain の起動時に **2分以内に3回** のクラッシュを検知すると�
 - 起動段階、リソースの再試行結果、バックグラウンドでのメモリ回収、クラッシュ保護の作動（`crash_guard_blocked`）とリセット（`crash_guard_reset`）を、時刻・PID とともに記録します。
 - Android が記録した Rain の過去の終了理由・終了コード・時刻・PID も保存します。
 - メッセージ、トークン、画面、音声、スタックトレースの本文は保存しません。
+
+## 対応言語
+
+アプリは全 10 言語に対応しています。Android 13 以降の OS「アプリの言語」設定（`android:localeConfig`）からアプリ単体の表示言語を切り替えられます。
+
+- 日本語（`ja`）
+- English（`en`）
+- 한국어（`ko`）
+- 简体中文（`zh-CN`）
+- 繁體中文（`zh-TW`）
+- Русский（`ru`）
+- Português (Brasil)（`pt-BR`）
+- Bahasa Indonesia（`id`）
+- Türkçe（`tr`）
+- Español（`es`）
 
 ## 外観とライセンス画面
 
@@ -66,8 +81,8 @@ Rain の起動時に **2分以内に3回** のクラッシュを検知すると�
 
 ## リリース APK とビルド設定
 
-- **v0.1.16** — `minSdk 36`、`targetSdk 37`、`compileSdk 37.2`、Android SDK Build Tools `37.0.0`。
-- **軽量化** — NDK と CMake の対象 ABI を `arm64-v8a` に限定し、言語リソースは英語（`en`）と日本語（`ja`）のみ残します。R8 によるコード縮小とリソース縮小を有効にし、不要なビルド・ライブラリのメタデータを除外しています。
+- **SDK 設定** — `minSdk 36`、`targetSdk 37`、`compileSdk 37.2`、Android SDK Build Tools `37.0.0`。
+- **軽量化** — NDK と CMake の対象 ABI を `arm64-v8a` に限定し、言語リソースは対応 10 言語（`en`, `ja`, `ko`, `zh-rCN`, `zh-rTW`, `ru`, `pt-rBR`, `in`, `tr`, `es`）のみ残します。R8 によるコード縮小とリソース縮小を有効にし、不要なビルド・ライブラリのメタデータを除外しています。
 - **JNI** — Rain のプロセスから直接読み込めるように、JNI ライブラリは APK 内に非圧縮で格納します（`useLegacyPackaging = false`）。
 
 ## ライセンスと開発資料
