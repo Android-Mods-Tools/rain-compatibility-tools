@@ -90,3 +90,9 @@ Rain の起動時に **2分以内に3回** のクラッシュを検知すると�
 本アプリは [MIT License](LICENSE) で配布しています。
 
 [開発者向け文書](docs/development.md) · [検証記録](docs/validation.md) · [ビルド環境](docs/build-environment.md)
+
+## 開発を応援する
+
+このプロジェクトが役に立ったら、[GitHub Sponsors](https://github.com/sponsors/ryuya0124) で開発を応援していただけるとうれしいです。
+
+[![開発を応援する](https://img.shields.io/badge/Sponsor-EA4AAA?style=for-the-badge&logo=githubsponsors&logoColor=white)](https://github.com/sponsors/ryuya0124)

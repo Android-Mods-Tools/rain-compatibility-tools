@@ -90,3 +90,9 @@ APK Rain terpasang, data masuk, pesan, dan layanan sistem tetap tidak diubah; ti
 Aplikasi ini didistribusikan di bawah [MIT License](../LICENSE).
 
 [Dokumentasi pengembang](development.md) · [Catatan validasi](validation.md) · [Lingkungan build](build-environment.md)
+
+## Dukung pengembangan
+
+Jika proyek ini bermanfaat bagi Anda, Anda bisa mendukung pengembangannya melalui [GitHub Sponsors](https://github.com/sponsors/ryuya0124).
+
+[![Dukung pengembangan](https://img.shields.io/badge/Sponsor-EA4AAA?style=for-the-badge&logo=githubsponsors&logoColor=white)](https://github.com/sponsors/ryuya0124)

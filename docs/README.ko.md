@@ -90,3 +90,9 @@ Rain 시작 중 **2분 이내에 3회** 충돌이 감지되면, 시작을 보호
 이 앱은 [MIT License](../LICENSE)로 배포됩니다.
 
 [개발자 문서](development.md) · [검증 기록](validation.md) · [빌드 환경](build-environment.md)
+
+## 개발 후원하기
+
+이 프로젝트가 도움이 되었다면 [GitHub Sponsors](https://github.com/sponsors/ryuya0124)를 통해 개발을 후원해 주세요.
+
+[![개발 후원하기](https://img.shields.io/badge/Sponsor-EA4AAA?style=for-the-badge&logo=githubsponsors&logoColor=white)](https://github.com/sponsors/ryuya0124)

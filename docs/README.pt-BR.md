@@ -90,3 +90,9 @@ O APK instalado do Rain, credenciais de login, mensagens e serviços do sistema 
 Este aplicativo é distribuído sob a [MIT License](../LICENSE).
 
 [Documentação do desenvolvedor](development.md) · [Notas de validação](validation.md) · [Ambiente de build](build-environment.md)
+
+## Apoie o desenvolvimento
+
+Se este projeto é útil para você, considere apoiar meu trabalho pelo [GitHub Sponsors](https://github.com/sponsors/ryuya0124).
+
+[![Apoie o desenvolvimento](https://img.shields.io/badge/Sponsor-EA4AAA?style=for-the-badge&logo=githubsponsors&logoColor=white)](https://github.com/sponsors/ryuya0124)

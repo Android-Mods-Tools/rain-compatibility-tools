@@ -90,3 +90,9 @@ El APK instalado de Rain, las credenciales, los mensajes y los servicios del sis
 Esta aplicación se distribuye bajo la [MIT License](../LICENSE).
 
 [Documentación para desarrolladores](development.md) · [Notas de validación](validation.md) · [Entorno de compilación](build-environment.md)
+
+## Apoya el desarrollo
+
+Si este proyecto te resulta útil, puedes apoyar mi trabajo a través de [GitHub Sponsors](https://github.com/sponsors/ryuya0124).
+
+[![Apoya el desarrollo](https://img.shields.io/badge/Sponsor-EA4AAA?style=for-the-badge&logo=githubsponsors&logoColor=white)](https://github.com/sponsors/ryuya0124)

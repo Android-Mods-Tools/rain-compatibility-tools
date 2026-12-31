@@ -90,3 +90,9 @@ Rain's installed APK, login information, messages, and system services remain un
 This app is distributed under the [MIT License](LICENSE).
 
 [Developer documentation](docs/development.md) · [Validation notes](docs/validation.md) · [Build environment](docs/build-environment.md)
+
+## Support development
+
+If this project helps you, consider supporting my work on [GitHub Sponsors](https://github.com/sponsors/ryuya0124).
+
+[![Support development](https://img.shields.io/badge/Sponsor-EA4AAA?style=for-the-badge&logo=githubsponsors&logoColor=white)](https://github.com/sponsors/ryuya0124)

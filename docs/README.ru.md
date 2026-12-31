@@ -90,3 +90,9 @@ Root-приложение для диагностики периодически
 Приложение распространяется под лицензией [MIT License](../LICENSE).
 
 [Документация разработчика](development.md) · [Заметки о проверке](validation.md) · [Среда сборки](build-environment.md)
+
+## Поддержать разработку
+
+Если этот проект вам полезен, вы можете поддержать мою работу через [GitHub Sponsors](https://github.com/sponsors/ryuya0124).
+
+[![Поддержать разработку](https://img.shields.io/badge/Sponsor-EA4AAA?style=for-the-badge&logo=githubsponsors&logoColor=white)](https://github.com/sponsors/ryuya0124)
